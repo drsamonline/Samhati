@@ -1,5 +1,11 @@
 # Samhati
 
+<!-- visual:start -->
+<p align="center">
+  <img src="assets/readme/card.svg" alt="Samhati — A coding agent whose model is optional and never trusted with execution. 26 languages, a deterministic risk gate before every command, verification that decides what 'done' means, plus security, performance and reverse-engineering engines. Zero dependencies." width="100%">
+</p>
+<!-- visual:end -->
+
 <!-- badges -->
 [![CI](https://github.com/drsamonline/Samhati/actions/workflows/ci.yml/badge.svg)](https://github.com/drsamonline/Samhati/actions/workflows/ci.yml)
 [![evals](https://img.shields.io/badge/evals-8%2F8-brightgreen)](#evals-what-is-measured-and-what-is-not)
