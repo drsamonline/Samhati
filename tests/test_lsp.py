@@ -18,10 +18,14 @@ def start_fake(root: Path):
 class TestFraming(unittest.TestCase):
     def test_windows_uris_keep_the_drive_letter(self):
         """file:///C:/x is three slashes; file://C:/x parses C: as a host and loses it."""
-        for uri in ("file:///C:/Users/x/a.py", "file://C:/Users/x/a.py",
-                    "file://localhost/C:/x/a.py"):
-            self.assertEqual(lsp.uri_to_path(uri).as_posix().lstrip("/"), "C:/Users/x/a.py"
-                             if "x/a.py" in uri else "C:/x/a.py", uri)
+        cases = [
+            ("file:///C:/Users/x/a.py", "C:/Users/x/a.py"),
+            ("file://C:/Users/x/a.py", "C:/Users/x/a.py"),
+            ("file://localhost/C:/x/a.py", "C:/x/a.py"),
+        ]
+        for uri, expected in cases:
+            got = lsp.uri_to_path(uri).as_posix()
+            self.assertEqual(got.lstrip("/"), expected, uri)
 
     def test_uri_round_trip(self):
         with tempfile.TemporaryDirectory() as d:
