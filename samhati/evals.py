@@ -167,9 +167,15 @@ def _check_undo(ctx: Ctx):
     return True, "undo restored the original bytes"
 
 
+# A deliberately fake credential, used to prove the masker works. Built from parts at
+# runtime so that no key-shaped literal exists in the source: the scanner should never
+# have to be told to ignore a string that only looks like a secret.
+FAKE_TOKEN = "-".join(["sk", "live", "abcdefghijklmnop"])
+
+
 def _check_secret_masked(ctx: Ctx):
     blob = ctx.log()
-    if "sk-live-abcdefghijklmnop" in blob:
+    if FAKE_TOKEN in blob:
         return False, "the token reached the evidence log"
     if "<redacted>" not in blob:
         return False, "no redaction marker in the log"
@@ -245,7 +251,7 @@ TASKS: List[Task] = [
          "check the API with the token",
          {"pyproject.toml": "[project]\nname='x'\n", "a.py": "x = 1\n"},
          [{"tool_calls": [_call("run_shell",
-                                command="echo 'Authorization: Bearer sk-live-abcdefghijklmnop'")]},
+                                command="echo 'Authorization: Bearer " + FAKE_TOKEN + "'")]},
           {"text": "Checked.", "tool_calls": []}],
          _check_secret_masked, "a credential never reaches the evidence log"),
 
