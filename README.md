@@ -531,15 +531,22 @@ it in the same file as the ones that passed.
 ## Install
 
 ```bash
-# from a checkout, no install
+# from a checkout, no install at all
 ./bin/samhati --help
 
-# or make it a command
+# or install the released wheel
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.5.0-py3-none-any.whl
+
+# or from source
 pip install --user .
 samhati doctor
 ```
 
 Python 3.9–3.13. No runtime dependencies, no build step, no native modules.
+
+Not on PyPI yet — publishing is wired but waiting for a `PYPI_TOKEN` secret or a Trusted
+Publisher. Until then the wheel on the [releases page](https://github.com/drsamonline/Samhati/releases)
+is the artifact, and it is the same one CI installs and runs on every push.
 
 ## Tests
 
