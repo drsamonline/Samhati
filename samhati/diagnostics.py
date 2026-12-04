@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
 MAX_DIAGNOSTICS = 200
+NO_TESTS = re.compile(r"Ran 0 tests|no tests ran|collected 0 items|0 passed|No test files found", re.I)
 MISSING_TOOL = re.compile(r"No module named '?([\w.]+)'?|command not found:?\s*(\S+)?|is not recognized as an internal")
 
 

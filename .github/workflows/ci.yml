@@ -100,9 +100,9 @@ jobs:
         run: |
           python -c "
           from samhati import diagnostics
-          out = 'src/a.c:12:5: error: bad\n' * 40
+          out = '\n'.join('src/a.c:%d:5: error: bad' % n for n in range(1, 41))
           d = diagnostics.parse(out)
-          assert len(d) == 1, len(d)
+          assert len(d) == 40, len(d)
           text = diagnostics.compress(d)
           assert 'src/a.c' in text and 'x40' in text, text
           print(text.splitlines()[0])"

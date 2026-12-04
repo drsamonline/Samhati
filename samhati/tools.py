@@ -358,6 +358,11 @@ def run_verification(root: Path, command: Optional[str] = None) -> tuple:
         return False, "", ("no verifier found. Languages detected: %s. "
                            "Pass an explicit command, or add a test runner." % detected)
     code, out = diagnostics.run(cmd, root, timeout=900)
+    # A runner that exits 0 because it found nothing is not evidence. This is the
+    # difference between "the tests pass" and "no test was run".
+    empty = diagnostics.NO_TESTS.search(out or "")
+    if code == 0 and empty:
+        return False, cmd, (out + "\n[no tests ran — an empty suite is not proof]")[:MAX_OUTPUT]
     return code == 0, cmd, out[:MAX_OUTPUT]
 
 
