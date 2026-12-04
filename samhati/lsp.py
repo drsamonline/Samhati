@@ -70,14 +70,28 @@ def installed() -> Dict[str, Optional[str]]:
     return out
 
 
+DRIVE = __import__("re").compile(r"^/([A-Za-z]:)")
+
+
 def path_to_uri(path: Path) -> str:
+    """A file URI. Windows needs three slashes: file:///C:/x, not file://C:/x —
+    the two-slash form parses C: as a host and loses the drive."""
     p = Path(path).resolve()
-    return "file://" + quote(p.as_posix(), safe="/:")
+    posix = p.as_posix()
+    if posix.startswith("/"):
+        return "file://" + quote(posix, safe="/:")
+    return "file:///" + quote(posix, safe="/:")
 
 
 def uri_to_path(uri: str) -> Path:
     parsed = urlparse(uri)
-    return Path(unquote(parsed.path))
+    path = unquote(parsed.path or "")
+    if parsed.netloc and parsed.netloc not in ("", "localhost"):
+        path = "/%s%s" % (parsed.netloc, path)
+    match = DRIVE.match(path)
+    if match:                       # /C:/Users/x -> C:/Users/x
+        path = path[1:]
+    return Path(path)
 
 
 class Client:
