@@ -409,6 +409,24 @@ A per-run registry catches the non-fatal ones — an unreadable file, a malforme
       fix: fix the syntax, or delete the file to use defaults
 ```
 
+### `samhati support` — one file instead of six questions
+
+When something breaks, the expensive part is establishing the setup. This collects the
+runtime, the environment, every check, the config, the repository state, the last run and
+the recorded problems into one paste-able document.
+
+```bash
+samhati support                    # samhati-support-<stamp>.md
+samhati support --zip              # plus the raw json, for attaching
+samhati support --transcript       # include the last run's events
+```
+
+**A credential is never printed.** A key appears as `set (51 chars)` or `unset`, config
+values that look like secrets become `<set:51 chars>`, a proxy URL becomes
+`http://<redacted-credentials>@<host not shown>`, and every string passes through the same
+masker the evidence log uses. Problems are masked when they are *recorded*, not when they
+are printed — so a renderer added later cannot leak what was never stored.
+
 ### A crash tells you what to do
 
 ```
@@ -470,6 +488,7 @@ samhati skills sync        clone the catalogue, make all of it loadable
 samhati risk "cmd"         classify before you run it
 samhati verify             run this project's tests
 samhati diagnose           run tests/lint/build, return structured errors not raw log
+samhati diagnose --fix     repair first (formatters, safe repairs), then diagnose
 samhati fix                formatters, safe text repairs, lint --fix  [--dry-run]
 samhati audit              deterministic security scan  [--fail-on high] [--json]
 samhati perf               performance smells  |  --bench CMD [--save-baseline]
@@ -478,6 +497,7 @@ samhati re FILE            reverse-engineer a binary  [--json] [--save] [--no-to
 samhati tools              which RE tools are installed
 samhati clone URL          capture a page + DESIGN.md  [--out DIR]
 samhati fidelity URL       score a rebuild  --against DIR
+samhati support            one redacted file that answers "what is your setup?"
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -535,7 +555,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.5.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.6.0-py3-none-any.whl
 
 # or from source
 pip install --user .
@@ -554,7 +574,7 @@ is the artifact, and it is the same one CI installs and runs on every push.
 python3 -m unittest discover -s tests
 ```
 
-159 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+180 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
 the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
 diagnostic parsers, the security rules, the performance rules and the import graph are all
 exercised against real fixtures in six languages, a real ELF binary, synthetic PE and

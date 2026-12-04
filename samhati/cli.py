@@ -354,6 +354,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
 def cmd_diagnose(args: argparse.Namespace) -> int:
     from . import diagnostics, lang
     root = Path.cwd()
+    if getattr(args, "fix", False):
+        print("== repairing first")
+        fixed = diagnostics.autofix(root, dry_run=False)
+        if fixed["touched"]:
+            print("  repaired %d file(s): %s" % (len(fixed["touched"]),
+                                                 ", ".join(fixed["touched"][:6])))
+        ran = [a["command"] for a in fixed["actions"] if a["step"] != "text"]
+        print("  ran %d formatter/lint command(s)" % len(ran) if ran else "  no formatter installed")
+        print()
     langs = lang.detect(root)
     kinds = [args.kind] if args.kind else ["test", "lint", "build"]
     result = diagnostics.check(root, kinds)
@@ -534,6 +543,18 @@ def cmd_fidelity(args: argparse.Namespace) -> int:
     return 0 if result["verdict"] == "close" else 1
 
 
+def cmd_support(args: argparse.Namespace) -> int:
+    from . import support
+    written = support.write(Path.cwd(), out=Path(args.out) if args.out else None,
+                            as_zip=args.zip, include_transcript=args.transcript)
+    print("support bundle written:")
+    for label, path in written.items():
+        print("  %-6s %s" % (label, path))
+    print("\nIt contains no credentials: keys appear as set/unset, never as values.")
+    print("Read it, then attach it to an issue: %s" % support.ISSUE_URL)
+    return 0
+
+
 def cmd_impact(args: argparse.Namespace) -> int:
     from . import impact as impact_mod
     print(impact_mod.plan(Path.cwd(), args.files, depth=args.depth))
@@ -657,6 +678,8 @@ def build_parser() -> argparse.ArgumentParser:
     dg.add_argument("--kind", default=None, choices=["test", "lint", "build"])
     dg.add_argument("--limit", type=int, default=25)
     dg.add_argument("--json", action="store_true")
+    dg.add_argument("--fix", action="store_true",
+                    help="run formatters and safe repairs first, then diagnose again")
     dg.set_defaults(func=cmd_diagnose)
 
     fx = sub.add_parser("fix", help="apply formatters, safe repairs and lint --fix")
@@ -707,6 +730,12 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
 
+    sb = sub.add_parser("support", help="one redacted file that answers \"what is your setup?\"")
+    sb.add_argument("--out", default=None)
+    sb.add_argument("--zip", action="store_true", help="also write a zip with the raw json")
+    sb.add_argument("--transcript", action="store_true", help="include the last run's events")
+    sb.set_defaults(func=cmd_support)
+
     im = sub.add_parser("impact", help="what depends on these files, and which tests catch it")
     im.add_argument("files", nargs="+")
     im.add_argument("--depth", type=int, default=5)
@@ -756,6 +785,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         summary = problems.render()
         if summary:
             print("\n" + summary, file=sys.stderr)
+            saved = problems.persist(Path.cwd())
+            if saved:
+                print("(recorded in %s — `samhati support` bundles it)" % saved, file=sys.stderr)
     return code
 
 

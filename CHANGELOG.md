@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0 — 2026-12-04
+
+The reporting story is finished: a bundle, a repair-then-diagnose loop, and problems that
+survive a crash.
+
+### Added
+
+- **`samhati support`** — one document with the runtime, environment, every check, the
+  config, the repository, the last run and the recorded problems. `--zip` adds the raw
+  json, `--transcript` adds the last run's events.
+- **`samhati diagnose --fix`** — runs the formatters and safe repairs first, then
+  diagnoses, so the report describes the code after the mechanical fixes rather than before.
+- **Problem persistence** — the registry is written to `.samhati/problems.json` when a run
+  ends with problems, so a crash no longer takes the record with it.
+
+### Security
+
+- **Problems are masked when they are recorded, not when they are printed.** A later
+  renderer cannot leak what was never stored.
+- **Proxy credentials are redacted in the bundle.** `HTTPS_PROXY` is reported as
+  `http://<redacted-credentials>@<host not shown>`, and `NO_PROXY` as a count — a proxy URL
+  commonly carries a user and password, and an internal hostname does not belong in a
+  public issue.
+- The bundle reads the config of the project it describes, not of the current directory.
+
+### Fixed
+
+- A header built from three adjacent string literals with a trailing `%` raised
+  `TypeError: not all arguments converted` — the classic implicit-concatenation trap.
+
 ## 0.5.0 — 2026-12-04
 
 Nothing fails silently.

@@ -205,6 +205,25 @@ jobs:
               assert needle in block, needle
           print('crash block complete')"
 
+      - name: The support bundle carries no credential
+        run: |
+          python - <<'PY'
+          import json, os, re, tempfile, pathlib
+          from samhati import problems, support
+          secret = "sk-abcdefghijklmnop1234567890"
+          d = pathlib.Path(tempfile.mkdtemp())
+          (d / "samhati.json").write_text(json.dumps(
+              {"providers": {"openai": {"api_key": secret}}}))
+          os.environ["OPENAI_API_KEY"] = secret
+          os.environ["HTTPS_PROXY"] = "http://user:" + secret + "@proxy.internal:8080"
+          problems.add("other", "curl", "Authorization: Bearer " + secret)
+          text = support.build(d)
+          assert secret not in text, "a credential reached the support bundle"
+          assert "<set:" in text, "the redaction marker is missing"
+          assert "proxy.internal" not in text, "an internal hostname reached the bundle"
+          print("support bundle is clean:", len(text), "chars")
+          PY
+
       - name: Catalogue is present
         run: |
           python -c "

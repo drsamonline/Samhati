@@ -26,8 +26,13 @@ class Problems:
     def add(self, kind: str, what: str, detail: str = "", fix: str = "") -> None:
         if len(self.items) >= self.limit:
             return
+        # Masked on the way in, not on the way out: a renderer added later cannot
+        # leak what was never stored. Same rule as the evidence log.
+        from .vendor import mask_cmd
         self.items.append({"kind": kind if kind in KINDS else "other",
-                           "what": what, "detail": str(detail)[:400], "fix": fix})
+                           "what": mask_cmd(str(what))[:200],
+                           "detail": mask_cmd(str(detail))[:400],
+                           "fix": mask_cmd(str(fix))[:300]})
 
     def missing_tool(self, name: str, why: str = "", fix: str = "") -> None:
         self.add("missing-tool", name, why, fix)
@@ -114,3 +119,17 @@ def error_block(exc: BaseException, debug: bool = False, where: str = "") -> str
 
 def to_json() -> str:
     return json.dumps(PROBLEMS.as_dict(), indent=2)
+
+
+def persist(root: Any = None, name: str = "problems.json") -> Optional[Any]:
+    """Write the registry to .samhati/ so a crash does not take it with it."""
+    from pathlib import Path
+    if not PROBLEMS.items:
+        return None
+    target = Path(root or Path.cwd()) / ".samhati" / name
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(PROBLEMS.as_dict(), indent=2), encoding="utf-8")
+        return target
+    except OSError:
+        return None
