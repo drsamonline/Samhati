@@ -21,6 +21,7 @@ samhati/
   impact.py     import graph, dependents, affected tests
   reverse.py    ELF/PE/Mach-O parsing, entropy, strings, evidence table
   webclone.py   page capture, DESIGN.md tokens, fidelity scoring
+  delegate.py   parallel tasks, one worktree each, never merged
   plugins.py    the plugin API: discovery, consent, static inspection
   paths.py      the only place a path becomes a string (always POSIX)
   preflight.py  environment checks and install commands

@@ -318,6 +318,41 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Delegation: several tasks at once, in isolation
+
+```bash
+samhati delegate "add pagination to the list view" "fix the flaky test" -j 2
+samhati delegate --file tasks.txt --diff
+```
+
+Each prompt gets **its own git worktree**, its own session and its own gate. They run in
+parallel, up to four at a time.
+
+| Rule | Why |
+|---|---|
+| One worktree per task | parallel agents editing one directory corrupt each other |
+| Same permissions, no prompter | a subagent never asks; an unanswered question in a parallel run is a hang |
+| **A report, never a merge** | you read the diff and decide. A worktree is cheap; a bad merge is not |
+| Nothing pushed | `delegate` writes to `.samhati/delegate/`, never to your branch |
+
+The report gives you what each task changed, whether it verified, and what it cost — then
+`samhati delegate --clean` removes the trees.
+
+```
+2 task(s): 2 done, 0 not done, 2 at a time, 8.4s total
+
+  done t1   done         add pagination to the list view
+        files: app/views.py, tests/test_views.py
+        cost: ~$0.0210
+  done t2   done         fix the flaky test
+        files: tests/test_sync.py
+
+Each task ran in its own tree under .samhati/delegate.
+Nothing was merged and nothing was pushed.
+```
+
+---
+
 ## Plugins
 
 The fleet extends Samhati without forking it. A plugin is a directory with a `plugin.py`
@@ -674,6 +709,7 @@ samhati sessions           saved sessions here, with their cost
 samhati resume [ID]        continue a saved session
 samhati eval               deterministic eval suite  [--task ID] [--json] [--save-baseline]
 samhati plugins            list · check · enable · disable · new
+samhati delegate "a" "b"   several tasks at once, each in its own worktree
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -731,7 +767,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.1.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.2.0-py3-none-any.whl
 
 # or from source
 pip install --user .

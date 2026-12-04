@@ -570,6 +570,33 @@ def _cost_line(summary: Dict[str, Any]) -> str:
     return "%s  %s" % (tokens, money)
 
 
+def cmd_delegate(args: argparse.Namespace) -> int:
+    from . import delegate as delegate_mod
+    prompts = list(args.task or [])
+    if args.file:
+        try:
+            prompts += [l.strip() for l in Path(args.file).read_text(encoding="utf-8").splitlines()
+                        if l.strip() and not l.startswith("#")]
+        except OSError as e:
+            print(str(e), file=sys.stderr)
+            return 2
+    if not prompts:
+        print("usage: samhati delegate \"task one\" \"task two\"  (or --file tasks.txt)",
+              file=sys.stderr)
+        return 2
+    cfg = config_mod.load()
+    report = delegate_mod.delegate(Path.cwd(), prompts, cfg=cfg,
+                                   provider_id=args.provider, model=args.model,
+                                   concurrency=args.jobs, max_steps=args.steps,
+                                   clean=args.clean)
+    print(delegate_mod.to_json(report) if args.json else delegate_mod.render(report))
+    if args.diff:
+        for task in report.get("tasks") or []:
+            if task.get("patch"):
+                print("\n=== %s ===\n%s" % (task["id"], task["patch"]))
+    return 0 if report["summary"]["failed"] == 0 else 1
+
+
 def cmd_plugins(args: argparse.Namespace) -> int:
     from . import plugins as plugins_mod
     cfg = config_mod.load()
@@ -886,6 +913,18 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--allow-local", action="store_true")
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
+
+    dl = sub.add_parser("delegate", help="run several tasks in parallel, each in its own tree")
+    dl.add_argument("task", nargs="*")
+    dl.add_argument("--file", default=None, help="one prompt per line")
+    dl.add_argument("--jobs", "-j", type=int, default=3)
+    dl.add_argument("--steps", type=int, default=None)
+    dl.add_argument("--model", default=None)
+    dl.add_argument("--provider", default=None)
+    dl.add_argument("--diff", action="store_true", help="print each task's patch")
+    dl.add_argument("--clean", action="store_true", help="remove the trees afterwards")
+    dl.add_argument("--json", action="store_true")
+    dl.set_defaults(func=cmd_delegate)
 
     pl = sub.add_parser("plugins", help="list, inspect, enable or scaffold plugins")
     pl.add_argument("action", nargs="?", default="list",

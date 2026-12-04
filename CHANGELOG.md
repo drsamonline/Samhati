@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.2.0 — 2026-12-04
+
+Delegation: several tasks at once, in isolation.
+
+### Added
+
+- **`samhati delegate "task" "task"`** — each prompt runs in its own git worktree (or a
+  copy, outside a repo), with its own session and gate, up to four at a time.
+- **A report, never a merge.** Each task reports the files it changed, whether it verified,
+  and what it cost. Nothing is merged and nothing is pushed.
+- `--file` for one prompt per line, `--diff` for the patches, `--clean` to remove the trees.
+
+### Design
+
+- One worktree per task: parallel agents editing one directory corrupt each other.
+- A subagent never asks. An unanswered prompt in a parallel run is a hang, so `ask` becomes
+  `deny` there — the same rule the MCP server uses.
+- The original tree is never written to, and a test asserts it.
+
+### Fixed
+
+- A subagent that only created files reported "no changes", because `git diff` says nothing
+  about untracked files. An intent-to-add makes them visible, and `status --porcelain` is
+  now the authoritative list.
+- The agent's own `.samhati/` session and undo files appeared as task output; they are
+  excluded from the diff.
+
 ## 1.1.0 — 2026-12-04
 
 Plugins: the fleet extends the agent without forking it.
