@@ -84,10 +84,21 @@ jobs:
       - name: Engines hold on their own source
         run: |
           set -e
-          python -m samhati audit --min-severity high | tee /tmp/a.txt
-          grep -q "0 high" /tmp/a.txt
-          python -m samhati perf --min-severity high | tee /tmp/p.txt
-          grep -q "0 high" /tmp/p.txt
+          python -m samhati audit --min-severity high --json | python -c "
+          import json,sys
+          from samhati.audit import FIXTURE
+          d = json.load(sys.stdin)
+          src = [f for f in d if not FIXTURE.search(f['file'])]
+          assert not src, 'security findings in source: %s' % [
+              (f['rule'], f['file'], f['line']) for f in src]
+          print('no security findings in source')"
+          python -m samhati perf --json --min-severity high | python -c "
+          import json,sys
+          d = json.load(sys.stdin)
+          high = [s for s in d if s['severity'] == 'high']
+          assert not high, 'high-severity smells in source: %s' % [
+              (s['rule'], s['file'], s['line']) for s in high]
+          print('no high-severity performance smells')"
           python -c "
           from samhati import lang
           langs = lang.detect('.')

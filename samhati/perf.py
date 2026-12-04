@@ -66,7 +66,9 @@ LOOP_RULES = [
     ("py-requests-loop", HIGH, "python", re.compile(r"(?:requests|httpx)\.(?:get|post|put|delete)\s*\("),
      "HTTP call inside a loop — sequential network round trips",
      "Batch the endpoints, or fan out with asyncio/ThreadPool.", "latency × n"),
-    ("py-orm-loop", HIGH, "python", re.compile(r"\.(?:filter|objects\.get|query|find_one|find)\s*\("),
+    # `.find(` alone is too generic — `str.find()` is not a query. A dict argument is.
+    ("py-orm-loop", HIGH, "python",
+     re.compile(r"\.(?:filter|objects\.get|query|find_one)\s*\(|\.find\s*\(\s*\{"),
      "Database call inside a loop — the classic N+1",
      "Fetch in one query (join, prefetch_related, IN clause).", "N+1 queries"),
     ("py-regex-compile", MEDIUM, "python", re.compile(r"re\.compile\s*\("),
@@ -182,6 +184,9 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
                 if rule_id == "py-in-list":
                     if re.match(r"^\s*(?:for|while)\b", line):
                         continue  # the `in` belongs to the loop header, not a lookup
+                    for_pos = line.find("for ")
+                    if for_pos != -1 and m.start() > for_pos:
+                        continue  # a comprehension: `[x for x in items if ...]`
                     target = m.group(1)
                     if target not in list_names:
                         continue
@@ -199,7 +204,8 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
 
             if LOOP_START.search(line):
                 loop_stack.append(ind)
-                if len(loop_stack) >= 2 and "nested-loop" not in reported:
+                if (len(loop_stack) >= 2 and "nested-loop" not in reported
+                        and RANK.get(MEDIUM, 0) >= threshold):
                     out.append(Smell("nested-loop", MEDIUM, rel, n,
                                      "Nested loop — check whether the inner one can be a lookup",
                                      "Build a dict/set from the inner collection once.",

@@ -292,13 +292,11 @@ def check_toolchain(root: Path) -> List[Check]:
 def check_reverse_tools() -> List[Check]:
     from . import reverse
     out = []
-    essential = ["file", "readelf", "objdump", "nm", "strings"]
     for name, path in reverse.available_tools().items():
         if path:
             out.append(Check("re-%s" % name, name, OK, path, group="reverse"))
             continue
-        status = OPTIONAL if name in essential or name in ("rabin2", "binwalk") else OPTIONAL
-        out.append(Check("re-%s" % name, name, status,
+        out.append(Check("re-%s" % name, name, OPTIONAL,
                          "not installed — Samhati parses ELF/PE/Mach-O without it",
                          _fixes_for(name), group="reverse"))
     return out
