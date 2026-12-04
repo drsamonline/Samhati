@@ -81,6 +81,32 @@ jobs:
           assert mask_cmd('git status') == 'git status'
           print('mask holds')"
 
+      - name: Engines hold on their own source
+        run: |
+          set -e
+          python -m samhati audit --min-severity high | tee /tmp/a.txt
+          grep -q "0 high" /tmp/a.txt
+          python -m samhati perf --min-severity high | tee /tmp/p.txt
+          grep -q "0 high" /tmp/p.txt
+          python -c "
+          from samhati import lang
+          langs = lang.detect('.')
+          assert 'python' in langs, langs
+          assert lang.command('.', 'test'), 'no test command detected'
+          assert len(lang.LANGS) >= 25, len(lang.LANGS)
+          print('languages:', len(lang.LANGS), 'detected:', langs)"
+
+      - name: Diagnostics compress real output
+        run: |
+          python -c "
+          from samhati import diagnostics
+          out = 'src/a.c:12:5: error: bad\n' * 40
+          d = diagnostics.parse(out)
+          assert len(d) == 1, len(d)
+          text = diagnostics.compress(d)
+          assert 'src/a.c' in text and 'x40' in text, text
+          print(text.splitlines()[0])"
+
       - name: Catalogue is present
         run: |
           python -c "

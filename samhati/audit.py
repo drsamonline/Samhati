@@ -1,0 +1,380 @@
+"""Security, deterministically.
+
+Every coding agent will happily write `shell=True`, `eval()`, `innerHTML =` and a
+committed `.env`, then review its own work and call it clean. This module is the
+part that does not trust the author — including when the author is the model.
+
+Rules are data: id, severity, languages, a regex, what it means, and how to fix it.
+No model, no network, no false confidence — every finding quotes the line it came
+from so you can judge it yourself.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence
+
+HIGH, MEDIUM, LOW = "high", "medium", "low"
+RANK = {LOW: 1, MEDIUM: 2, HIGH: 3}
+
+# name, severity, languages ("*" = all), regex, message, fix
+RULES = [
+    # -- secrets ---------------------------------------------------------
+    ("secret-aws-key", HIGH, "*", re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+     "AWS access key id in source", "Move it to an environment variable and rotate the key."),
+    ("secret-private-key", HIGH, "*",
+     re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"),
+     "Private key committed to the repository", "Remove it, rotate the key, and add the path to .gitignore."),
+    ("secret-github-token", HIGH, "*", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
+     "GitHub token in source", "Revoke it and load it from the environment."),
+    ("secret-openai-key", HIGH, "*", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_\-]{20,}\b"),
+     "Provider API key in source", "Revoke it and load it from the environment."),
+    ("secret-slack-token", HIGH, "*", re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b"),
+     "Slack token in source", "Revoke it and load it from the environment."),
+    ("secret-jwt", MEDIUM, "*", re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"),
+     "A JWT is embedded in the source", "Tokens belong in a header at runtime, not in a file."),
+    ("secret-assignment", HIGH, "*",
+     re.compile(r"""(?i)\b(?:api[_-]?key|apikey|secret|passwd|password|access[_-]?token|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*['"]([^'"]{12,})['"]"""),
+     "A credential looks hard-coded", "Read it from the environment; never commit it."),
+
+    # -- code execution --------------------------------------------------
+    ("py-eval", HIGH, "python", re.compile(r"(?<![\w.])eval\s*\("),
+     "eval() executes arbitrary code", "Use ast.literal_eval for data, or an explicit parser."),
+    ("py-exec", HIGH, "python", re.compile(r"(?<![\w.])exec\s*\("),
+     "exec() executes arbitrary code", "Remove it, or isolate it behind an explicit allowlist."),
+    ("py-pickle", HIGH, "python", re.compile(r"\b(?:pickle|cPickle|dill|marshal)\.loads?\s*\("),
+     "Unpickling untrusted data is remote code execution",
+     "Use json, or a signature-verified payload."),
+    ("py-yaml-load", HIGH, "python", re.compile(r"\byaml\.load\s*\((?![^)]*SafeLoader)(?![^)]*safe_load)"),
+     "yaml.load without a safe loader can construct arbitrary objects",
+     "Use yaml.safe_load()."),
+    ("py-shell-true", HIGH, "python", re.compile(r"subprocess\.[A-Za-z_]+\([^)]*shell\s*=\s*True"),
+     "shell=True with interpolated input is command injection",
+     "Pass a list of arguments and keep shell=False."),
+    ("py-os-system", HIGH, "python", re.compile(r"\bos\.(?:system|popen)\s*\("),
+     "os.system runs through a shell", "Use subprocess.run([...]) with a list."),
+    ("py-weak-hash", MEDIUM, "python", re.compile(r"hashlib\.(?:md5|sha1)\s*\("),
+     "MD5/SHA-1 are broken for security use", "Use sha256 or a password KDF (scrypt, argon2)."),
+    ("py-tls-verify-off", HIGH, "python",
+     re.compile(r"(?:requests|httpx|urllib|Session|session|client|Client)[^\n]*verify\s*=\s*False"),
+     "TLS verification disabled on an HTTP client",
+     "Remove verify=False; fix the certificate instead."),
+    ("py-random-token", MEDIUM, "python",
+     re.compile(r"\brandom\.(?:random|randint|choice|choices|sample)\s*\((?=[^\n]*(?:token|secret|password|otp|nonce))"),
+     "random is not cryptographically secure", "Use secrets.token_urlsafe()."),
+
+    ("js-eval", HIGH, "javascript", re.compile(r"(?<![\w.$])eval\s*\("),
+     "eval() executes arbitrary code", "Parse the data instead of evaluating it."),
+    ("js-new-function", HIGH, "javascript", re.compile(r"new\s+Function\s*\("),
+     "new Function is eval by another name", "Remove it."),
+    ("js-innerhtml", HIGH, "javascript", re.compile(r"\.innerHTML\s*=\s*(?!['\"`][^'\"`]*['\"`]\s*;?\s*$)"),
+     "innerHTML with a variable is XSS", "Use textContent, or sanitise with DOMPurify."),
+    ("js-dangerously-set", HIGH, "javascript", re.compile(r"dangerouslySetInnerHTML"),
+     "React raw HTML injection", "Sanitise the HTML before it reaches the component."),
+    ("js-child-process", HIGH, "javascript", re.compile(r"child_process['\"]?\s*\)?\.?(?:exec|execSync)\s*\("),
+     "exec() with interpolated input is command injection",
+     "Use execFile/spawn with an argument array."),
+    ("js-document-write", MEDIUM, "javascript", re.compile(r"document\.write\s*\("),
+     "document.write can inject markup", "Build DOM nodes instead."),
+    ("js-prototype-pollution", MEDIUM, "javascript", re.compile(r"\b(?:Object\.assign|\.\.\.)\s*\(?\s*(?:req\.body|params|userInput)"),
+     "Merging user input into an object allows prototype pollution",
+     "Whitelist the keys you accept."),
+
+    ("go-tls-insecure", HIGH, "go", re.compile(r"InsecureSkipVerify\s*:\s*true"),
+     "TLS verification disabled", "Remove it; fix the certificate chain."),
+    ("rust-unsafe", MEDIUM, "rust", re.compile(r"\bunsafe\s*\{"),
+     "unsafe block — memory safety is now your responsibility",
+     "Justify it in a comment and keep it as small as possible."),
+    ("java-runtime-exec", HIGH, "java", re.compile(r"Runtime\.getRuntime\(\)\.exec\s*\("),
+     "Runtime.exec with interpolated input is command injection",
+     "Use ProcessBuilder with an argument list."),
+    ("java-deserialisation", HIGH, "java", re.compile(r"new\s+ObjectInputStream\s*\("),
+     "Java deserialisation of untrusted bytes is RCE",
+     "Use a whitelisting ObjectInputFilter, or JSON."),
+    ("php-code-exec", HIGH, "php", re.compile(r"\b(?:eval|system|shell_exec|passthru|popen)\s*\("),
+     "Shell or code execution in PHP", "Avoid it; if unavoidable, escapeshellarg every part."),
+    ("rb-eval", HIGH, "ruby", re.compile(r"(?<![\w.])eval\s*\("),
+     "eval executes arbitrary code", "Use a parser."),
+    ("c-unsafe-string", HIGH, "c", re.compile(r"\b(?:strcpy|strcat|sprintf|gets|scanf)\s*\("),
+     "Unbounded string copy — buffer overflow", "Use strlcpy/strlcat/snprintf and check lengths."),
+
+    # -- injection -------------------------------------------------------
+    ("sql-concat", HIGH, "*",
+     re.compile(r"""(?i)(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)[^;"'\n]{0,120}['"]\s*\+\s*[A-Za-z_$]"""),
+     "SQL built by string concatenation", "Use a parameterised query."),
+    ("sql-fstring", HIGH, "python",
+     re.compile(r"""(?i)f['"][^'"]*(?:SELECT|INSERT|UPDATE|DELETE)[^'"]*\{"""),
+     "SQL built with an f-string", "Use a parameterised query; placeholders only."),
+    ("sql-template-literal", HIGH, "javascript",
+     re.compile(r"""(?i)`[^`]*(?:SELECT|INSERT|UPDATE|DELETE)[^`]*\$\{"""),
+     "SQL built with a template literal", "Use a parameterised query."),
+
+    # -- configuration ---------------------------------------------------
+    ("debug-on", MEDIUM, "*", re.compile(r"(?i)\b(?:debug|DEBUG)\s*[:=]\s*True\b|app\.run\([^)]*debug\s*=\s*True"),
+     "Debug mode enabled in code", "Read it from the environment and default to off."),
+    ("chmod-777", HIGH, "*", re.compile(r"chmod\s+(?:-R\s+)?0?777\b"),
+     "World-writable permissions", "Use 750 or 640 and set the owner explicitly."),
+    ("unpinned-dependency", LOW, "*", re.compile(r"^(?!\s*#)\s*[A-Za-z0-9_.\-]+\s*(?:$|[><]=?|~=|\^)"),
+     "Dependency is not pinned to an exact version", "Pin it, or commit a lockfile."),
+]
+
+SKIP_DIRS = {".git", "node_modules", "__pycache__", "dist", "build", "target", ".venv",
+             "venv", "vendor", "Pods", ".next", "coverage", ".mypy_cache"}
+
+# Rules that must see raw text. A secret lives *inside* a string literal, and SQL is
+# built out of one, so blanking literals before matching would hide both. Every other
+# rule inspects code with literals blanked — which is why this scanner does not report
+# its own rule table, or a docstring that mentions eval().
+RAW_RULES = {
+    "secret-aws-key", "secret-private-key", "secret-github-token", "secret-openai-key",
+    "secret-slack-token", "secret-jwt", "secret-assignment",
+    "sql-concat", "sql-fstring", "sql-template-literal",
+    "unpinned-dependency",
+}
+
+IGNORE = re.compile(r"samhati:\s*ignore(?:\s+([\w\-, ]+))?")
+
+
+def blank_strings(text: str, lang_id: str) -> str:
+    """Replace the *contents* of string literals with spaces, keeping offsets intact.
+
+    Uses tokenize for Python (exact) and a quote-aware scanner elsewhere (good enough
+    for the C-family, JS, Go, Rust, Java). Newlines are preserved so line numbers and
+    column offsets stay correct.
+    """
+    if lang_id == "python":
+        try:
+            import io
+            import tokenize
+            out = []
+            last = 0
+            for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+                if tok.type in (tokenize.STRING, tokenize.COMMENT):
+                    start = sum(len(l) + 1 for l in text.splitlines()[:tok.start[0] - 1]) + tok.start[1]
+                    end = start + len(tok.string)
+                    out.append(text[last:start])
+                    out.append("".join(ch if ch in "\n\r" else " " for ch in tok.string))
+                    last = end
+            out.append(text[last:])
+            return "".join(out)
+        except (tokenize.TokenError, IndentationError, SyntaxError):
+            pass
+    # generic: blank single/double/backtick literals, respecting backslash escapes
+    chars = list(text)
+    i, n = 0, len(chars)
+    while i < n:
+        ch = chars[i]
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            while i < n and chars[i] != quote:
+                if chars[i] == "\\" and i + 1 < n:
+                    if chars[i + 1] not in "\n":
+                        chars[i] = " "
+                    i += 1
+                    if i < n and chars[i] not in "\n":
+                        chars[i] = " "
+                elif chars[i] not in "\n":
+                    chars[i] = " "
+                i += 1
+            i += 1
+            continue
+        if ch == "#":
+            while i < n and chars[i] != "\n":
+                chars[i] = " "
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and chars[i + 1] == "/":
+            while i < n and chars[i] != "\n":
+                chars[i] = " "
+                i += 1
+            continue
+        i += 1
+    return "".join(chars)
+SECRET_FILES = re.compile(r"(?:^|/)(?:\.env(?:\..+)?|id_rsa|id_ed25519|.*\.pem|.*\.p12|.*\.pfx|.*\.keystore)$")
+PLACEHOLDER = re.compile(r"(?i)^(?:x{3,}|changeme|placeholder|example|your[_-]|dummy|test|fake|<.*>|\$\{|\.\.\.)")
+
+
+class Finding:
+    __slots__ = ("rule", "severity", "file", "line", "message", "fix", "evidence")
+
+    def __init__(self, rule: str, severity: str, file: str, line: int,
+                 message: str, fix: str, evidence: str = ""):
+        self.rule = rule
+        self.severity = severity
+        self.file = file
+        self.line = line
+        self.message = message
+        self.fix = fix
+        self.evidence = evidence
+
+    def as_dict(self) -> dict:
+        return {"rule": self.rule, "severity": self.severity, "file": self.file,
+                "line": self.line, "message": self.message, "fix": self.fix,
+                "evidence": self.evidence}
+
+    def one_line(self) -> str:
+        return "%s:%d  [%s] %s\n    %s" % (self.file or "?", self.line,
+                                           self.severity.upper(), self.message, self.evidence.strip()[:160])
+
+
+def entropy(value: str) -> float:
+    if not value:
+        return 0.0
+    counts: Dict[str, int] = {}
+    for ch in value:
+        counts[ch] = counts.get(ch, 0) + 1
+    total = len(value)
+    return -sum((c / total) * math.log2(c / total) for c in counts.values())
+
+
+def _files(root: Path, limit: int = 4000) -> Iterable[Path]:
+    from . import context
+    yield from context.walk(Path(root), limit=limit)
+
+
+def _mask(line: str) -> str:
+    """Never echo a secret back at the user in full."""
+    def repl(m):
+        v = m.group(0)
+        return v[:4] + "…" + v[-2:] if len(v) > 10 else "…"
+    return re.sub(r"[A-Za-z0-9_\-]{16,}", repl, line)
+
+
+def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
+         min_severity: str = LOW, limit: int = 500) -> List[Finding]:
+    from . import lang as lang_mod
+    root = Path(root or Path.cwd())
+    if langs is None:
+        langs = lang_mod.detect(root)
+    langset = set(langs) | {"*"}
+    threshold = RANK.get(min_severity, 1)
+    findings: List[Finding] = []
+
+    for path in _files(root):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rel = str(path.relative_to(root))
+        flang = lang_mod.lang_of(path) or "*"
+
+        if SECRET_FILES.search(rel) and not rel.endswith(".example"):
+            findings.append(Finding("secret-file", HIGH, rel, 0,
+                                    "A secret-bearing file is in the repository",
+                                    "Add it to .gitignore and remove it from history.", rel))
+            continue
+
+        raw_lines = text.splitlines()
+        code_lines = blank_strings(text, flang).splitlines()
+        ignored: Dict[int, set] = {}
+        for idx, raw in enumerate(raw_lines, 1):
+            m = IGNORE.search(raw)
+            if m:
+                names = {x.strip() for x in (m.group(1) or "").replace(" ", ",").split(",") if x.strip()}
+                for target in (idx, idx + 1):
+                    ignored.setdefault(target, set()).update(names or {"*"})
+
+        is_doc = path.suffix.lower() in (".md", ".mdx", ".rst", ".txt")
+        for rule_id, severity, rule_langs, rx, message, fix in RULES:
+            if RANK[severity] < threshold:
+                continue
+            # Documentation quotes dangerous code on purpose. Only secrets are worth
+            # reporting in prose; `chmod 777` in a README is an example, not a defect.
+            if is_doc and rule_id not in RAW_RULES:
+                continue
+            if rule_langs != "*" and rule_langs != flang:
+                continue
+            if rule_id == "unpinned-dependency" and path.name not in (
+                    "requirements.txt", "requirements-dev.txt", "package.json"):
+                continue
+            if rule_langs != "*" and flang not in langset:
+                continue
+            lines = raw_lines if rule_id in RAW_RULES else code_lines
+            for n, line in enumerate(lines, 1):
+                if len(line) > 4000:
+                    continue
+                skip = ignored.get(n)
+                if skip and ("*" in skip or rule_id in skip):
+                    continue
+                m = rx.search(line)
+                if not m:
+                    continue
+                if rule_id == "secret-assignment":
+                    value = m.group(1) if m.groups() else ""
+                    if PLACEHOLDER.match(value.strip()) or entropy(value) < 2.5:
+                        continue
+                shown = raw_lines[n - 1] if n - 1 < len(raw_lines) else line
+                findings.append(Finding(rule_id, severity, rel, n, message, fix, _mask(shown.strip())))
+                if len(findings) >= limit:
+                    return findings
+    return findings
+
+
+def high_entropy_strings(root: Optional[Path] = None, threshold: float = 4.2,
+                         min_len: int = 24, limit: int = 40) -> List[Finding]:
+    """Catch secrets no pattern knows: long, random-looking literals near a sensitive name."""
+    root = Path(root or Path.cwd())
+    out: List[Finding] = []
+    quoted = re.compile(r"""['"]([A-Za-z0-9+/=_\-]{%d,})['"]""" % min_len)
+    for path in _files(root, limit=1500):
+        if path.suffix.lower() in (".lock", ".svg", ".min.js", ".map"):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if not re.search(r"(?i)(key|token|secret|passw|credential|auth)", text):
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            for m in quoted.finditer(line):
+                value = m.group(1)
+                if entropy(value) >= threshold:
+                    out.append(Finding("secret-high-entropy", MEDIUM,
+                                       str(path.relative_to(root)), n,
+                                       "A long high-entropy literal near a credential name",
+                                       "Confirm it is not a secret; if it is, move it to the environment.",
+                                       _mask(value)))
+                    if len(out) >= limit:
+                        return out
+    return out
+
+
+FIXTURE = re.compile(r"(?:^|/)(?:tests?|spec|__tests__|fixtures?|testdata)/|(?:^|/)test_[^/]*$", re.I)
+
+
+def report(findings: Sequence[Finding], limit: int = 40) -> str:
+    if not findings:
+        return "no findings"
+    # A test file that contains `eval(x)` on purpose is not the same finding as
+    # `eval(x)` in production code. Separate them rather than crying wolf.
+    source = [f for f in findings if not FIXTURE.search(f.file or "")]
+    fixtures = [f for f in findings if FIXTURE.search(f.file or "")]
+    counts = {HIGH: 0, MEDIUM: 0, LOW: 0}
+    for f in source:
+        counts[f.severity] = counts.get(f.severity, 0) + 1
+    head = "%d finding(s) in source: %d high, %d medium, %d low" % (
+        len(source), counts[HIGH], counts[MEDIUM], counts[LOW])
+    if fixtures:
+        head += "  (+%d in tests/fixtures — usually deliberate)" % len(fixtures)
+    ordered = sorted(source, key=lambda f: (-RANK.get(f.severity, 0), f.file, f.line))
+    rows = [head, ""]
+    for f in ordered[:limit]:
+        rows.append(f.one_line())
+    if len(ordered) > limit:
+        rows.append("... and %d more in source" % (len(ordered) - limit))
+    rows.append("")
+    rows.append("Heuristic scan, not a penetration test. Every finding quotes the line it came from.")
+    return "\n".join(rows)
+
+
+def gate(findings: Sequence[Finding], fail_on: str = HIGH) -> bool:
+    """True when the run should fail: a finding at or above `fail_on` exists."""
+    threshold = RANK.get(fail_on, 3)
+    return any(RANK.get(f.severity, 0) >= threshold for f in findings)
+
+
+def to_json(findings: Sequence[Finding]) -> str:
+    return json.dumps([f.as_dict() for f in findings], indent=2)

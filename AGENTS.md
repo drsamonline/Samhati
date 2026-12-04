@@ -14,6 +14,11 @@ that decides whether a run is `done` or `unverified`.
 
 ```
 samhati/
+  lang.py       the 25-language registry: markers, commands, symbols, imports
+  diagnostics.py  nine output formats → structured errors; safe repairs
+  audit.py      deterministic security rules
+  perf.py       loop-aware performance smells + the benchmark harness
+  impact.py     import graph, dependents, affected tests
   config.py     provider discovery, config merge, the zero-setup scan
   providers.py  one chat() interface; OpenAI-compatible, Anthropic, Gemini, mock
   risk.py       deterministic blast-radius classifier (the safety floor)
@@ -44,7 +49,10 @@ skills/         the skills Samhati ships with
 4. **Every claim gets a test.** A safety claim without a test in `tests/` is a comment.
 5. **Never weaken a gate to make a test pass.** If a test fails, the code or the test is
    wrong — not the safety floor.
-6. **Windows is a first-class target.** No `os.fork`, no POSIX-only paths, no symlink
+6. **A new rule needs a test that fails when the rule is wrong.** The security and
+   performance rules are the easiest place to add a false positive; `tests/test_engines.py`
+   is where it gets caught.
+7. **Windows is a first-class target.** No `os.fork`, no POSIX-only paths, no symlink
    assumptions.
 
 ## Verify
@@ -53,6 +61,8 @@ skills/         the skills Samhati ships with
 python3 -m unittest discover -s tests      # must be green before any commit
 python3 -m samhati doctor                  # must not crash with no keys set
 python3 -m samhati risk "rm -rf ~"         # must print catastrophic
+python3 -m samhati audit --min-severity high   # must be clean in samhati/
+python3 -m samhati perf --min-severity high    # must be clean in samhati/
 ```
 
 A change is not done until all three pass. `status=done` requires proof — that rule is

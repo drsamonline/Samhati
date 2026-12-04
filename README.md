@@ -170,6 +170,112 @@ samhati undo          # restores the previous bytes, or removes the file it crea
 
 ---
 
+---
+
+## Beyond autocomplete: the four things agents get wrong
+
+Most coding agents are one language deep, dump raw logs at a model, and take their own
+word for whether the code is safe or fast. Samhati ships deterministic engines for each.
+
+### 1. It speaks 25 languages, not one
+
+`samhati/lang.py` is a registry, not a code path: extensions, project markers, and the
+test / lint / format / build command for each. `verify`, `fix`, `audit`, `perf` and the
+repo map all read from it, so a polyglot repo works without configuration.
+
+```
+Python · JavaScript · TypeScript · Rust · Go · Java · Kotlin · C · C++ · C#
+Ruby · PHP · Swift · Dart · Elixir · Scala · Haskell · Lua · R · Julia · Zig
+Shell · SQL · HTML · CSS · Markdown
+```
+
+A command is offered only if the tool is actually installed — `python3 -m pytest` is
+skipped when pytest is missing, and falls back to `unittest` rather than reporting a
+fake failure.
+
+```bash
+samhati doctor      # languages detected, and the command it would run for each
+```
+
+### 2. Errors, compressed — not a wall of log
+
+Nine tool output formats are parsed into one structure: GCC/Clang, rustc, tsc, ruff/flake8,
+pytest, Python tracebacks, Go, javac, ESLint. Duplicates collapse, the same code in one
+file becomes `E501 x14`, and the source line is quoted so the model does not have to
+re-read the file.
+
+```bash
+$ samhati diagnose
+languages: python
+  ran  python3 -m unittest discover -q -s tests   python   exit 1
+
+1 error(s), 0 warning(s) across 1 file(s)
+
+- tests/test_x.py:5  AssertionError: 1 != 2
+      5|         self.assertEqual(1, 2)
+```
+
+A 4,000-line log becomes thirty lines. That is the difference between an agent that
+recovers from a build failure and one that burns its context on it.
+
+### 3. Security, without asking a model
+
+``samhati audit` is a rule engine, not an opinion. Secrets (AWS, GitHub, provider keys,
+private keys, JWTs, high-entropy literals), dangerous APIs (`eval`, `exec`, `pickle`,
+`shell=True`, `innerHTML`, `ObjectInputStream`, `strcpy`), injection (SQL by
+concatenation, f-string and template literal), and unsafe config (`verify=False`,
+`InsecureSkipVerify`, `chmod 777`, debug on).
+
+```bash
+samhati audit --fail-on high     # exits 1 — usable as a pre-commit gate
+samhati audit --json
+```
+
+Two design choices keep it honest. Code rules scan with **string literals blanked**, so a
+rule table that mentions `eval()` does not report itself; secret rules scan raw text,
+because that is where secrets live. And findings in `tests/` are reported separately —
+a fixture containing `eval(x)` on purpose is not the same finding as production code.
+
+Inline suppression, with the reason required by convention:
+
+```python
+# samhati:ignore py-shell-true — command is classified by risk.classify first
+subprocess.run(cmd, shell=True)
+```
+
+### 4. Performance: smells, and a measurement to settle it
+
+``samhati perf` is loop-aware — the same expression is fine once and quadratic inside a
+loop. N+1 queries, string concatenation in loops, membership tests against lists, nested
+loops, `await` inside a loop, repeated DOM queries, `strlen()` in a loop condition.
+
+```bash
+samhati perf --min-severity medium
+samhati perf --bench "pytest -q" --save-baseline    # median of N runs
+samhati perf --bench "pytest -q"                    # vs the baseline: faster / slower / unchanged
+```
+
+A smell is a question, not a verdict. The benchmark is the verdict.
+
+### Bonus: ask what a change touches before making it
+
+```bash
+$ samhati impact app/core.py
+Editing: app/core.py
+
+Tests that can catch a break here (2):
+  tests/test_core.py
+  tests/test_api.py
+
+Transitively depends on them (3):
+  app/api.py
+  app/main.py
+  tests/test_core.py
+```
+
+Built from the imports in the source — no LSP, no index server. It is the question every
+agent should ask before editing and almost none do.
+
 ## What it took from where
 
 Some of it is code, taken directly from repositories under the same licence; the rest is
@@ -212,6 +318,11 @@ samhati skills search Q    search all 1,610 catalogued skills
 samhati skills sync        clone the catalogue, make all of it loadable
 samhati risk "cmd"         classify before you run it
 samhati verify             run this project's tests
+samhati diagnose           run tests/lint/build, return structured errors not raw log
+samhati fix                formatters, safe text repairs, lint --fix  [--dry-run]
+samhati audit              deterministic security scan  [--fail-on high] [--json]
+samhati perf               performance smells  |  --bench CMD [--save-baseline]
+samhati impact FILE...     which tests and files depend on this
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -281,12 +392,17 @@ Python 3.9–3.13. No runtime dependencies, no build step, no native modules.
 python3 -m unittest discover -s tests
 ```
 
-52 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
-the undo log, the loop, the MCP transport and the HTTP endpoint are all exercised for real.
+117 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
+diagnostic parsers, the security rules, the performance rules and the import graph are all
+exercised against real fixtures in six languages.
 
 ## Limits, stated plainly
 
-- No LSP integration yet; the repo map is regex-based, not tree-sitter.
+- No LSP integration yet; the repo map and the import graph are regex-based, not tree-sitter
+  or an index server, so dynamic imports and `sys.path` tricks are invisible to them.
+- The security and performance rules are heuristics. They are deterministic and they quote
+  the line, but they are not a penetration test and not a profiler.
 - Code mode (model writes a program that calls tools) is not implemented — Samhati uses
   batched JSON tool calls.
 - Streaming is not implemented; responses arrive whole.

@@ -16,7 +16,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from . import context, risk
+from . import audit as audit_mod
+from . import context, diagnostics, impact as impact_mod, lang, perf as perf_mod, risk
 from .gates import DESTRUCTIVE, EXEC, READ, WRITE, Denied
 from .vendor import mask_cmd
 
@@ -229,6 +230,7 @@ def _run_shell(ctx: ToolContext, a: dict) -> str:
     ctx.gate.check(EXEC, "run: %s" % mask_cmd(cmd)[:160], {"command": cmd})
     ctx.session.tool_calls += 0
     try:
+        # samhati:ignore py-shell-true — command is classified by risk.classify and passed through the exec gate first
         proc = subprocess.run(cmd, shell=True, cwd=str(ctx.root), capture_output=True,
                               text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -341,22 +343,81 @@ def _verify(ctx: ToolContext, a: dict) -> str:
 
 def run_verification(root: Path, command: Optional[str] = None) -> tuple:
     """Run the project's own tests. This is the only thing that may set verified."""
+    root = Path(root)
     if command:
         cmd = command
     else:
-        cmd = ""
-        for marker, candidate in VERIFY_CANDIDATES:
-            if (root / marker).is_file():
-                cmd = " ".join(candidate)
-                break
+        cmd = lang.command(root, "test") or ""
+        if not cmd:
+            for marker, candidate in VERIFY_CANDIDATES:
+                if (root / marker).is_file():
+                    cmd = " ".join(candidate)
+                    break
     if not cmd:
-        return False, "", "no verifier found (no pytest.ini/pyproject/Cargo.toml/go.mod/package.json/Makefile)"
-    try:
-        proc = subprocess.run(cmd, shell=True, cwd=str(root), capture_output=True, text=True, timeout=600)
-    except subprocess.TimeoutExpired:
-        return False, cmd, "timed out after 600s"
-    out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-    return proc.returncode == 0, cmd, out[:MAX_OUTPUT]
+        detected = ", ".join(lang.detect(root)) or "none"
+        return False, "", ("no verifier found. Languages detected: %s. "
+                           "Pass an explicit command, or add a test runner." % detected)
+    code, out = diagnostics.run(cmd, root, timeout=900)
+    return code == 0, cmd, out[:MAX_OUTPUT]
+
+
+def _diagnose(ctx: ToolContext, a: dict) -> str:
+    """Run the checks and return compressed diagnostics, not raw log."""
+    kinds = a.get("kinds") or ["test", "lint", "build"]
+    if isinstance(kinds, str):
+        kinds = [kinds]
+    result = diagnostics.check(ctx.root, kinds)
+    diags = result["diagnostics"]
+    ran = "; ".join("%s(%s) exit %s" % (c["command"], c["lang"], c["code"])
+                    for c in result["checks"]) or "nothing to run"
+    body = diagnostics.compress(diags, limit=int(a.get("limit") or 25),
+                                context=int(a.get("context") or 1), root=ctx.root)
+    ctx.session.event("diagnose", checks=len(result["checks"]), diagnostics=len(diags))
+    return "ran: %s\nok: %s\n\n%s" % (ran, result["ok"], body)
+
+
+def _security_scan(ctx: ToolContext, a: dict) -> str:
+    findings = audit_mod.scan(ctx.root, min_severity=a.get("min_severity") or "low")
+    if a.get("entropy", True):
+        findings += audit_mod.high_entropy_strings(ctx.root)
+    ctx.session.event("audit", findings=len(findings))
+    return audit_mod.report(findings, limit=int(a.get("limit") or 40))
+
+
+def _perf_scan(ctx: ToolContext, a: dict) -> str:
+    smells = perf_mod.scan(ctx.root, min_severity=a.get("min_severity") or "medium")
+    ctx.session.event("perf", smells=len(smells))
+    return perf_mod.report(smells, limit=int(a.get("limit") or 30))
+
+
+def _impact(ctx: ToolContext, a: dict) -> str:
+    files = a.get("files") or []
+    if isinstance(files, str):
+        files = [files]
+    if not files:
+        return "ERROR: files is required"
+    return impact_mod.plan(ctx.root, files, depth=int(a.get("depth") or 5))
+
+
+def _autofix(ctx: ToolContext, a: dict) -> str:
+    """Formatters, safe text repairs and lint --fix. Every changed file is snapshotted."""
+    dry = bool(a.get("dry_run"))
+    if not dry:
+        ctx.gate.check(WRITE, "run the project's formatters and safe repairs")
+    result = diagnostics.autofix(ctx.root, snapshot=ctx.undo.snapshot, dry_run=dry)
+    ctx.session.writes += len(result["touched"])
+    rows = [("would run" if dry else "ran") + ":"]
+    for act in result["actions"]:
+        if act["step"] == "text":
+            rows.append("  text  %s  %s" % (act["file"], ", ".join(act["rules"])))
+        else:
+            rows.append("  %-8s %s%s" % (act["step"], act["command"],
+                                          "" if act.get("code", 0) == 0 else "  (exit %s)" % act.get("code")))
+    if result["touched"]:
+        rows.append("\ntouched %d file(s) — `samhati undo` reverses the text repairs" % len(result["touched"]))
+    else:
+        rows.append("\nnothing mechanical left to fix")
+    return "\n".join(rows)
 
 
 def _web_fetch(ctx: ToolContext, a: dict) -> str:
@@ -413,6 +474,21 @@ def default_tools(include_web: bool = True) -> List[Tool]:
              _obj({"action": S, "items": {"type": "array", "items": S}}), READ, _todo),
         Tool("verify", "Run the project's tests. This is the only proof a change works.",
              _obj({"command": S}), EXEC, _verify),
+        Tool("diagnose", "Run the project's tests, linter and build, and return the errors "
+             "as a short structured list instead of a wall of log. Use this instead of "
+             "piping raw output through run_shell.",
+             _obj({"kinds": {"type": "array", "items": S}, "limit": I, "context": I}), EXEC, _diagnose),
+        Tool("security_scan", "Deterministic security scan: secrets, dangerous APIs, injection, "
+             "unsafe config. No model involved.",
+             _obj({"min_severity": S, "limit": I, "entropy": {"type": "boolean"}}), READ, _security_scan),
+        Tool("perf_scan", "Static performance smells: N+1 queries, quadratic loops, string "
+             "concatenation in loops, repeated DOM queries.",
+             _obj({"limit": I, "min_severity": S}), READ, _perf_scan),
+        Tool("impact", "Before editing: which tests and which files transitively depend on these files.",
+             _obj({"files": {"type": "array", "items": S}, "depth": I}, ["files"]), READ, _impact),
+        Tool("autofix", "Run the project's formatters, safe text repairs (trailing whitespace, "
+             "final newline, line endings) and lint --fix. Every changed file is undoable.",
+             _obj({"dry_run": {"type": "boolean"}}), WRITE, _autofix),
     ]
     if include_web:
         tools.append(Tool("web_fetch", "Fetch a URL and return it as plain text.",

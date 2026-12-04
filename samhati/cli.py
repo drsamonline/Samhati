@@ -97,6 +97,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print("Skills: %d installed from %d dirs" % (
         len(skills_mod.SkillLibrary(skills_mod.SkillLibrary.default_dirs(cfg.get("skills_dirs"))).skills),
         len(skills_mod.SkillLibrary.default_dirs(cfg.get("skills_dirs")))))
+    from . import lang
+    detected = lang.detect(Path.cwd())
+    print("Languages: %s" % (", ".join(lang.describe(l).split(" (")[0] for l in detected) or "none detected"))
+    for kind in ("test", "lint", "format", "build"):
+        cmd = lang.command(Path.cwd(), kind)
+        print("  %-7s %s" % (kind, cmd or "—"))
     print("\nRoutes (a route is live only if it answered):\n")
     live = 0
     for spec in specs:
@@ -319,6 +325,117 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_diagnose(args: argparse.Namespace) -> int:
+    from . import diagnostics, lang
+    root = Path.cwd()
+    langs = lang.detect(root)
+    kinds = [args.kind] if args.kind else ["test", "lint", "build"]
+    result = diagnostics.check(root, kinds)
+    diags = result["diagnostics"]
+    if args.json:
+        print(diagnostics.to_json(diags))
+        return 0 if result["ok"] else 1
+    print("languages: %s" % (", ".join(langs) or "none detected"))
+    for c in result["checks"]:
+        print("  ran  %-40s %-12s exit %s" % (c["command"][:40], c["lang"], c["code"]))
+    print()
+    print(diagnostics.compress(diags, limit=args.limit, context=2, root=root))
+    return 0 if result["ok"] else 1
+
+
+def cmd_fix(args: argparse.Namespace) -> int:
+    from . import diagnostics
+    root = Path.cwd()
+    if not args.dry_run:
+        dirty = _git_dirty(root)
+        if dirty and not args.force:
+            print("The working tree is dirty (%d changed file(s))." % dirty)
+            print("Commit or stash first, or pass --force — formatters rewrite files in place "
+                  "and git is the undo for those.")
+            return 2
+    result = diagnostics.autofix(root, dry_run=args.dry_run)
+    verb = "would run" if args.dry_run else "ran"
+    print("%s:" % verb)
+    for act in result["actions"]:
+        if act["step"] == "text":
+            print("  text      %-40s %s" % (act["file"], ", ".join(act["rules"])))
+        else:
+            print("  %-9s %-40s%s" % (act["step"], act["command"][:40],
+                                       "" if act.get("code", 0) == 0 else "  (exit %s)" % act.get("code")))
+    if not result["actions"]:
+        print("  nothing to do — no formatter installed and no safe repairs pending")
+    if not args.dry_run:
+        _print_git_stat(root)
+        ok, cmd, out = tools_mod.run_verification(root)
+        if cmd:
+            print("\n%s  (%s)" % ("PASS" if ok else "FAIL", cmd))
+            if not ok:
+                from . import diagnostics as d
+                print(d.compress(d.parse(out, root), limit=15, root=root))
+            return 0 if ok else 1
+    return 0
+
+
+def _git_dirty(root: Path) -> int:
+    import subprocess
+    try:
+        out = subprocess.run(["git", "status", "--porcelain"], cwd=str(root),
+                             capture_output=True, text=True, timeout=10)
+        return len([l for l in out.stdout.splitlines() if l.strip()])
+    except Exception:
+        return 0
+
+
+def _print_git_stat(root: Path) -> None:
+    import subprocess
+    try:
+        out = subprocess.run(["git", "diff", "--stat"], cwd=str(root),
+                             capture_output=True, text=True, timeout=10)
+        if out.stdout.strip():
+            print("\ngit diff --stat:\n" + out.stdout.strip()[-2000:])
+    except Exception:
+        pass
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    from . import audit as audit_mod
+    root = Path.cwd()
+    findings = audit_mod.scan(root, min_severity=args.min_severity)
+    if not args.no_entropy:
+        findings += audit_mod.high_entropy_strings(root)
+    if args.json:
+        print(audit_mod.to_json(findings))
+    else:
+        print(audit_mod.report(findings, limit=args.limit))
+    if args.fail_on:
+        return 1 if audit_mod.gate(findings, args.fail_on) else 0
+    return 0
+
+
+def cmd_perf(args: argparse.Namespace) -> int:
+    from . import perf as perf_mod
+    root = Path.cwd()
+    if args.bench:
+        result = perf_mod.bench(args.bench, root, runs=args.runs)
+        print(perf_mod.format_bench(result))
+        if args.save_baseline and result.get("ok"):
+            path = perf_mod.save_baseline(result, root)
+            print("baseline saved to %s" % path)
+        return 0 if result.get("ok") else 1
+    smells = perf_mod.scan(root, min_severity=args.min_severity)
+    if args.json:
+        print(perf_mod.to_json(smells))
+    else:
+        print(perf_mod.report(smells, limit=args.limit))
+    return 0
+
+
+def cmd_impact(args: argparse.Namespace) -> int:
+    from . import impact as impact_mod
+    print(impact_mod.plan(Path.cwd(), args.files, depth=args.depth))
+    return 0
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     path = Path.cwd() / ".samhati" / "runs.jsonl"
     if not path.is_file():
@@ -423,6 +540,39 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("verify", help="run this project's tests")
     v.add_argument("command", nargs="?")
     v.set_defaults(func=cmd_verify)
+
+    dg = sub.add_parser("diagnose", help="run tests/lint/build and return structured errors")
+    dg.add_argument("--kind", default=None, choices=["test", "lint", "build"])
+    dg.add_argument("--limit", type=int, default=25)
+    dg.add_argument("--json", action="store_true")
+    dg.set_defaults(func=cmd_diagnose)
+
+    fx = sub.add_parser("fix", help="apply formatters, safe repairs and lint --fix")
+    fx.add_argument("--dry-run", action="store_true")
+    fx.add_argument("--force", action="store_true", help="run even on a dirty working tree")
+    fx.set_defaults(func=cmd_fix)
+
+    au = sub.add_parser("audit", help="deterministic security scan")
+    au.add_argument("--min-severity", default="low", choices=["low", "medium", "high"])
+    au.add_argument("--fail-on", default=None, choices=["low", "medium", "high"])
+    au.add_argument("--no-entropy", action="store_true")
+    au.add_argument("--limit", type=int, default=40)
+    au.add_argument("--json", action="store_true")
+    au.set_defaults(func=cmd_audit)
+
+    pf = sub.add_parser("perf", help="performance smells, and a benchmark harness")
+    pf.add_argument("--bench", default=None, help="command to time, e.g. 'pytest -q'")
+    pf.add_argument("--runs", type=int, default=3)
+    pf.add_argument("--save-baseline", action="store_true")
+    pf.add_argument("--limit", type=int, default=30)
+    pf.add_argument("--min-severity", default="low", choices=["low", "medium", "high"])
+    pf.add_argument("--json", action="store_true")
+    pf.set_defaults(func=cmd_perf)
+
+    im = sub.add_parser("impact", help="what depends on these files, and which tests catch it")
+    im.add_argument("files", nargs="+")
+    im.add_argument("--depth", type=int, default=5)
+    im.set_defaults(func=cmd_impact)
 
     ru = sub.add_parser("runs", help="summarise the evidence log")
     ru.add_argument("--json", action="store_true")

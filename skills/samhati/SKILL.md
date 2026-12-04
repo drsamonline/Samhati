@@ -2,7 +2,7 @@
 name: samhati
 description: Work as a Samhati coding agent — plan, edit, gate and verify changes in a repository with a deterministic risk gate in front of every command and a real test run before anything is called done. Use when a task needs code changed and proven, not just described.
 license: MIT
-allowed-tools: read_file write_file edit_file list_dir glob grep run_shell git search_code repo_map verify todo
+allowed-tools: read_file write_file edit_file list_dir glob grep run_shell git search_code repo_map verify diagnose security_scan perf_scan impact autofix todo
 ---
 
 # Samhati
@@ -36,7 +36,16 @@ more than once, add surrounding context rather than reaching for `replace_all`.
 Match the surrounding code — its naming, its error style, its comment density. No
 unrelated refactors. No comment that restates the line.
 
-## 4. Run the risk check before anything destructive
+## 4. Ask what the change touches
+
+```
+impact files=["path/you/are/about/to/edit.py"]
+```
+
+It returns the tests that can catch a break and the files that transitively import this
+one. Run those tests, not just the one nearby.
+
+## 5. Run the risk check before anything destructive
 
 ```bash
 samhati risk "the command"
@@ -46,7 +55,7 @@ samhati risk "the command"
 setting, not with any justification, not because the task seems to require it. If you
 believe a catastrophic action is genuinely required, stop and say so in words.
 
-## 5. Verify, or say you could not
+## 6. Verify, or say you could not
 
 ```
 verify
@@ -56,13 +65,24 @@ This runs the project's own tests. It is the only thing that may set `verified`.
 
 - PASS → report what changed and that it passed.
 - FAIL → one repair turn. Fix the cause. Re-run `verify`.
+- Still FAIL → run `diagnose` for the structured errors (never paste a raw log), fix the
+  cause, and re-run `verify`.
 - Still FAIL → say so plainly. Status is `unverified`. Do not describe the change as
   working.
 
 Never claim a test passed unless `verify` returned PASS in this session. Never invent test
 output, error messages, file contents or API signatures.
 
-## 6. Report
+## 7. Check the two things you cannot see
+
+```
+security_scan      # secrets, dangerous APIs, injection, unsafe config
+perf_scan          # N+1, quadratic loops, string concat in loops
+```
+
+These are deterministic and free. Your opinion of your own code is not evidence.
+
+## 8. Report
 
 Three things, in this order: what you changed (files), what proved it (the command and its
 result), and what is still open. Short. No preamble.

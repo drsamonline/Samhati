@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.3.0 — 2026-12-04
+
+Polyglot, and four engines most coding agents do not have.
+
+### Added
+
+- **`samhati/lang.py`** — a registry for **25 languages** (Python, JavaScript, TypeScript,
+  Rust, Go, Java, Kotlin, C, C++, C#, Ruby, PHP, Swift, Dart, Elixir, Scala, Haskell, Lua,
+  R, Julia, Zig, Shell, SQL, HTML, CSS, Markdown): extensions, project markers, and the
+  test / lint / format / build command for each. `verify` is now polyglot and checks the
+  tool is installed before offering the command.
+- **`samhati diagnose`** — parses nine output formats (GCC/Clang, rustc, tsc, ruff/flake8,
+  pytest, Python tracebacks, Go, javac, ESLint) into structured diagnostics, deduplicates,
+  collapses repeats into `CODE xN`, and quotes the source line. A missing tool is reported
+  as a skip, not a fake failure.
+- **`samhati fix`** — the project's formatter, safe text repairs (trailing whitespace, final
+  newline, mixed line endings) and `lint --fix`, with `--dry-run` and a dirty-tree guard.
+- **`samhati audit`** — deterministic security scan: secrets (including high-entropy
+  literals), dangerous APIs, SQL injection, unsafe config. `--fail-on high` makes it a
+  gate; `--json` for CI.
+- **`samhati perf`** — loop-aware performance smells, plus `--bench` with a warm-up, a
+  median of N runs, and comparison against a saved baseline.
+- **`samhati impact`** — the import graph, reverse-resolved: which files transitively depend
+  on what you are about to edit, and which tests can catch a break.
+- **Five new tools** over MCP: `diagnose`, `security_scan`, `perf_scan`, `impact`, `autofix`.
+- **Inline suppression**: `# samhati:ignore <rule> — reason`.
+- **44 new tests** (117 total) across six languages.
+
+### Changed
+
+- Code rules scan with string literals blanked, so a rule table that mentions `eval()` no
+  longer reports itself. Secret rules scan raw text.
+- `audit` reports findings in `tests/` separately from source — a deliberate fixture is not
+  a vulnerability.
+- `perf` reports by rule with counts, then three examples per rule, instead of a flat list.
+
+### Fixed
+
+- `python3 -m pytest` was offered as the test command even when pytest was not installed,
+  turning a missing tool into a failed verification.
+- A summary line such as `FAILED (failures=1)` was parsed as a diagnostic with the file
+  `(failures=1)`.
+- `for x in RULES:` was flagged as a membership test against a list; the `in` belongs to
+  the loop header.
+- `.index()` on any object was flagged as `list.index()`; it now requires a known list.
+
 ## 0.2.0 — 2026-12-04
 
 Licence, real code, and the full skill catalogue.
