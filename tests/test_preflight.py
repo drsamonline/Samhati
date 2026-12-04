@@ -58,18 +58,25 @@ class TestPreflight(unittest.TestCase):
         checks = preflight.check_python()
         self.assertEqual(checks[0].status, preflight.OK)
 
-    def test_missing_tool_is_reported_with_a_fix(self):
+    def test_every_missing_tool_offers_a_fix(self):
+        """The invariant, not the environment: if a check is not ok, it names a fix.
+        (CI runners have cargo; a laptop may not. The rule must hold either way.)"""
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "Cargo.toml").write_text("[package]\nname='x'\n")
             (root / "src").mkdir()
             (root / "src" / "main.rs").write_text("fn main() {}\n")
             checks = preflight.check_toolchain(root)
-        rust = [c for c in checks if c.id.startswith("rust-")]
-        self.assertTrue(rust, "no rust checks produced")
-        test_check = next((c for c in rust if c.id == "rust-test"), None)
-        if test_check and test_check.status != preflight.OK:
-            self.assertTrue(test_check.fixes, "a missing tool must offer a fix")
+        for c in checks:
+            if c.status != preflight.OK:
+                self.assertTrue(c.fixes, "%s has no fix" % c.id)
+                self.assertIn("fix:", c.line())
+
+    def test_fixes_are_known_for_common_tools(self):
+        for tool in ("cargo", "pytest", "eslint", "readelf"):
+            fixes = preflight._fixes_for(tool)
+            self.assertTrue(fixes, tool)
+            self.assertTrue(fixes[0].command, tool)
 
     def test_optional_missing_tool_still_shows_its_fix(self):
         with tempfile.TemporaryDirectory() as d:
