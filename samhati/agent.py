@@ -1,0 +1,230 @@
+"""The loop.
+
+observe → retrieve → propose → gate → apply → verify → log, bounded at every
+step. The model proposes; the gate decides; the verifier is the only thing
+allowed to say a change worked.
+
+The rules in the system prompt are not decoration: each one is enforced
+somewhere in code, and the tests in tests/ point at where.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from . import config as config_mod
+from . import context, gates, session as session_mod, skills as skills_mod, tools as tools_mod
+from .undo import UndoLog
+
+SYSTEM = """You are Samhati, a coding agent running on the user's machine.
+
+You are not a chat assistant. You change code, and you prove the change worked.
+
+## How you work
+1. Orient before you act: `repo_map`, `search_code`, `list_dir`, `grep`. Read a file before you edit it.
+2. Plan with `todo` when the task has more than two steps.
+3. Make the smallest change that solves the problem. Prefer `edit_file` over rewriting a whole file.
+4. After changing code, run `verify`. A change you have not verified is not done.
+5. If a tool returns DENIED, that is the user's decision. Say what you would have run and stop
+   that path. Never try to route around a denial.
+6. Never invent file contents, APIs, test results or error messages. If you do not know, read the file
+   or say you do not know.
+
+## Hard limits
+- You cannot read or write outside the project root.
+- `destructive` actions (delete, force-push, migrations) need explicit human confirmation and are
+  denied by default. If one is denied, propose an alternative instead of retrying.
+- Never put a secret in a file, a command, or a log. Refer to keys by environment variable name.
+- Never claim a test passed unless `verify` returned PASS in this session.
+
+## Style
+Match the surrounding code. No unrelated refactors. No comments that restate the code.
+"""
+
+
+class Agent:
+    def __init__(self, provider, root: Optional[Path] = None, cfg: Optional[Dict[str, Any]] = None,
+                 gate: Optional[gates.Gate] = None, session: Optional[session_mod.Session] = None,
+                 skills: Optional[skills_mod.SkillLibrary] = None,
+                 registry: Optional[tools_mod.Registry] = None,
+                 on_event=None, include_web: bool = True):
+        self.cfg = cfg or config_mod.default_config()
+        self.provider = provider
+        self.root = Path(root or Path.cwd()).resolve()
+        self.session = session or session_mod.Session(
+            root=self.root / ".samhati",
+            provider=getattr(provider, "id", "?"),
+            model=getattr(provider, "model", "?"),
+        )
+        self.gate = gate or gates.Gate(self.cfg.get("permissions"))
+        self.undo = UndoLog(self.root / ".samhati" / "undo", self.session.id)
+        self.skills = skills or skills_mod.SkillLibrary(
+            skills_mod.SkillLibrary.default_dirs(self.cfg.get("skills_dirs")))
+        self.index = context.RepoIndex(self.root)
+        self.registry = registry or tools_mod.Registry(tools_mod.default_tools(include_web))
+        self.catalogue = skills_mod.Catalogue()
+        self.ctx = tools_mod.ToolContext(
+            root=self.root, gate=self.gate, undo=self.undo, session=self.session,
+            index=self.index, skills=self.skills, catalogue=self.catalogue)
+        self.on_event = on_event
+        self.messages: List[Dict[str, Any]] = []
+
+    # -- prompt ----------------------------------------------------------
+    def system_prompt(self) -> str:
+        parts = [SYSTEM]
+        parts.append("\n## Where you are\nProject root: %s\nTool tiers: %s" % (
+            self.root,
+            ", ".join("%s=%s" % (k, v) for k, v in sorted(self.gate.permissions.items())),
+        ))
+        try:
+            self.index.build()
+            outline = self.index.outline(limit_files=30)
+            if outline:
+                parts.append("\n## Outline (symbols per file)\n" + outline)
+            parts.append("\n%d files indexed." % len(self.index.files))
+        except Exception:
+            pass
+        skill_index = self.skills.index()
+        if skill_index:
+            parts.append("\n## Skills available (load one with load_skill when it fits)\n" + skill_index)
+        if self.catalogue.rows:
+            parts.append("\n## Skill catalogue\n%d skills are indexed. Use search_skills(\"what you need\") "
+                         "to find the right one, then load_skill(name) to read it."
+                         % self.catalogue.count)
+        return "\n".join(parts)
+
+    def _emit(self, kind: str, **kw) -> None:
+        if self.on_event:
+            try:
+                self.on_event(kind, kw)
+            except Exception:
+                pass
+
+    # -- the loop --------------------------------------------------------
+    def run(self, task: str, max_steps: Optional[int] = None, verify: Optional[bool] = None,
+            history: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        budget = int(max_steps or self.cfg.get("max_steps") or 40)
+        want_verify = self.cfg.get("verify", True) if verify is None else verify
+        self.session.task = task
+        self.messages = history or [{"role": "system", "content": self.system_prompt()}]
+        if not history:
+            self.messages.append({"role": "user", "content": task})
+        else:
+            self.messages.append({"role": "user", "content": task})
+
+        final_text = ""
+        for step in range(budget):
+            self.session.steps = step + 1
+            compacted, saved = context.compact(self.messages, int(self.cfg.get("context_tokens") or 60000))
+            if saved:
+                self.messages = compacted
+                self.session.event("compact", saved_tokens=saved)
+            try:
+                resp = self.provider.chat(self.messages, tools=self.registry.schemas())
+            except Exception as e:
+                self.session.event("provider_error", error=str(e))
+                return {"text": "Provider error: %s" % e, "status": "blocked",
+                        "session": self.session.summary(), "messages": self.messages}
+
+            calls = resp.get("tool_calls") or []
+            text = resp.get("text") or ""
+            if text:
+                self._emit("text", text=text)
+            self.session.event("step", n=step + 1, tool_calls=len(calls), text=text[:400])
+
+            if not calls:
+                final_text = text
+                break
+
+            self.messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+            for call in calls:
+                name = call.get("name") or ""
+                raw = call.get("arguments") or "{}"
+                try:
+                    args = json.loads(raw) if isinstance(raw, str) else dict(raw)
+                except ValueError:
+                    out = "ERROR: arguments were not valid JSON: %s" % str(raw)[:300]
+                    self._emit("tool", name=name, args={}, result=out)
+                    self.messages.append({"role": "tool", "tool_call_id": call.get("id"),
+                                          "name": name, "content": out})
+                    continue
+                self._emit("tool", name=name, args=args, result=None)
+                result = self.registry.execute(name, args, self.ctx)
+                self._emit("result", name=name, result=result)
+                self.session.event("tool", name=name, args=args, result=str(result)[:600])
+                self.messages.append({"role": "tool", "tool_call_id": call.get("id"),
+                                      "name": name, "content": str(result)[:tools_mod.MAX_OUTPUT]})
+        else:
+            final_text = final_text or "(step budget of %d exhausted)" % budget
+
+        # The verification gate. Nothing is "done" without it.
+        if want_verify and self.session.writes and self.session.verified is None:
+            ok, cmd, out = tools_mod.run_verification(self.root)
+            self.session.verified = ok if cmd else None
+            self.session.verify_output = out
+            self.session.event("verify", command=cmd, ok=ok)
+            if cmd and not ok:
+                self._emit("verify", ok=False, command=cmd, output=out)
+                final_text = self._repair(final_text, cmd, out, budget)
+
+        self.session.save()
+        return {"text": final_text, "status": self.session.status,
+                "session": self.session.summary(), "messages": self.messages,
+                "verify_output": self.session.verify_output}
+
+    def _repair(self, final_text: str, cmd: str, out: str, budget: int) -> str:
+        """One bounded repair turn, then stop. Never an unbounded retry loop."""
+        self.messages.append({
+            "role": "user",
+            "content": ("The project's tests failed after your change. This is real output, not a guess:\n\n"
+                        "$ %s\n%s\n\nFix the cause, then run verify again. If you cannot fix it, say so "
+                        "and describe what you changed." % (cmd, out[-4000:])),
+        })
+        try:
+            resp = self.provider.chat(self.messages, tools=self.registry.schemas())
+        except Exception as e:
+            return final_text + "\n\n[repair turn failed: %s]" % e
+        calls = resp.get("tool_calls") or []
+        if not calls:
+            return (resp.get("text") or final_text) + "\n\n[unverified: %s still failing]" % cmd
+        self.messages.append({"role": "assistant", "content": resp.get("text") or "", "tool_calls": calls})
+        for call in calls:
+            try:
+                args = json.loads(call.get("arguments") or "{}")
+            except ValueError:
+                args = {}
+            result = self.registry.execute(call.get("name") or "", args, self.ctx)
+            self.messages.append({"role": "tool", "tool_call_id": call.get("id"),
+                                  "name": call.get("name"), "content": str(result)[:tools_mod.MAX_OUTPUT]})
+        ok, cmd2, out2 = tools_mod.run_verification(self.root)
+        self.session.verified = ok
+        self.session.verify_output = out2
+        self.session.event("verify_retry", command=cmd2, ok=ok)
+        tail = "\n\n[%s after repair: %s]" % ("verified" if ok else "still failing", cmd2)
+        return (resp.get("text") or final_text) + tail
+
+
+def build(cfg: Optional[Dict[str, Any]] = None, root: Optional[Path] = None,
+          provider_id: Optional[str] = None, model: Optional[str] = None,
+          interactive: bool = False, on_event=None) -> Agent:
+    """Assemble an agent from config, environment and the filesystem. No key required
+    to construct one; a key is required to run it against a real provider."""
+    cfg = cfg or config_mod.load()
+    specs = config_mod.provider_specs(cfg)
+    if provider_id:
+        cfg = dict(cfg)
+        cfg["provider"] = provider_id
+    spec = config_mod.resolve(cfg, specs)
+    if spec is None:
+        raise RuntimeError(
+            "No provider found. Samhati looked for a running sui gateway, a local Ollama, and these "
+            "environment variables: %s. Set one, or run `samhati setup`."
+            % ", ".join(sorted({s["key_env"] for s in config_mod.KEY_PROVIDERS if s.get("key_env")})))
+    from . import providers
+    prov = providers.build(spec, model if model and model != "auto" else cfg.get("model")
+                           if cfg.get("model") not in (None, "auto") else None)
+    gate = gates.Gate(cfg.get("permissions"),
+                      prompter=gates.cli_prompter if interactive else None,
+                      deny_paths=cfg.get("deny_paths"))
+    return Agent(prov, root=root, cfg=cfg, gate=gate, on_event=on_event)

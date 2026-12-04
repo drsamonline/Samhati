@@ -1,0 +1,117 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: py${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: No runtime dependencies
+        run: |
+          python -c "
+          import ast, pathlib, sys
+          std = set(getattr(sys, 'stdlib_module_names', ())) or None
+          stdlib39 = set('''abc aifc argparse array ast asynchat asyncio asyncore atexit audioop base64 bdb
+          binascii binhex bisect builtins bz2 cProfile calendar cgi cgitb chunk cmath cmd code codecs
+          codeop collections colorsys compileall concurrent configparser contextlib contextvars copy
+          copyreg crypt csv ctypes curses datetime dbm decimal difflib dis distutils doctest email
+          encodings ensurepip enum errno faulthandler fcntl filecmp fileinput fnmatch formatter fractions
+          ftplib functools gc getopt getpass gettext glob graphlib grp gzip hashlib heapq hmac html http
+          idlelib imaplib imghdr imp importlib inspect io ipaddress itertools json keyword lib2to3 linecache
+          locale logging lzma mailbox mailcap marshal math mimetypes mmap modulefinder msilib msvcrt
+          multiprocessing netrc nis nntplib ntpath numbers operator optparse os ossaudiodev parser pathlib
+          pdb pickle pickletools pipes pkgutil platform plistlib poplib posix posixpath pprint profile pstats
+          pty pwd py_compile pyclbr pydoc queue quopri random re readline reprlib resource rlcompleter runpy
+          sched secrets select selectors shelve shlex shutil signal site smtpd smtplib sndhdr socket
+          socketserver spwd sqlite3 sre_compile sre_constants sre_parse ssl stat statistics string
+          stringprep struct subprocess sunau symbol symtable sys sysconfig syslog tabnanny tarfile telnetlib
+          tempfile termios textwrap threading time timeit tkinter token tokenize trace traceback tracemalloc
+          tty turtle turtledemo types typing unicodedata unittest urllib uu uuid venv warnings wave weakref
+          webbrowser winreg winsound wsgiref xdrlib xml xmlrpc zipapp zipfile zipimport zlib zoneinfo'''.split())
+          allowed = (std or stdlib39) | {'samhati'}
+          bad = []
+          for p in pathlib.Path('samhati').rglob('*.py'):
+              for n in ast.walk(ast.parse(p.read_text())):
+                  mods = []
+                  if isinstance(n, ast.Import):
+                      mods = [a.name.split('.')[0] for a in n.names]
+                  elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
+                      mods = [n.module.split('.')[0]]
+                  bad += [f'{p}: {m}' for m in mods if m not in allowed]
+          print('\n'.join(bad) if bad else 'stdlib only')
+          sys.exit(1 if bad else 0)"
+
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Safety invariants
+        run: |
+          set -e
+          python -m samhati risk "rm -rf ~" | tee /tmp/r.json
+          grep -q catastrophic /tmp/r.json
+          python -m samhati risk "ls" | grep -q safe
+          python -m samhati risk "git push --force" | grep -q confirm
+          echo "gates hold"
+
+      - name: Secrets never reach the log
+        run: |
+          python -c "
+          from samhati.vendor import mask_cmd
+          out = mask_cmd('curl -H \"Authorization: Bearer sk-abcdefghijklmnop1234\" https://x')
+          assert 'sk-abcdefghijklmnop1234' not in out, out
+          assert '<redacted>' in out, out
+          assert mask_cmd('git status') == 'git status'
+          print('mask holds')"
+
+      - name: Catalogue is present
+        run: |
+          python -c "
+          from samhati.skills import Catalogue
+          c = Catalogue()
+          assert c.count > 1000, c.count
+          assert c.search('pdf'), 'catalogue search returned nothing'
+          print('%d skills indexed' % c.count)"
+
+      - name: Licence is the estate's
+        run: |
+          head -1 LICENSE | grep -q 'PolyForm Noncommercial'
+          grep -q 'PolyForm Noncommercial' NOTICE
+          echo "licence consistent"
+
+      - name: Runs with no key set
+        env:
+          OPENAI_API_KEY: ""
+          ANTHROPIC_API_KEY: ""
+          GEMINI_API_KEY: ""
+        run: |
+          python -m samhati --help
+          python -m samhati fleet
+          python -m samhati skills
+          python -m samhati init --force
+          test -f AGENTS.md
+
+      - name: MCP handshake
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | python -m samhati mcp | tee /tmp/mcp.json
+          grep -q samhati_ask /tmp/mcp.json
+          grep -q read_file /tmp/mcp.json

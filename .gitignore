@@ -1,0 +1,19 @@
+# Samhati's own working files
+.samhati/
+samhati.json
+!samhati.example.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

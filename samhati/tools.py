@@ -1,0 +1,449 @@
+"""The tool surface: typed, tiered, and small enough to audit.
+
+Every tool declares a JSON schema (so any model can call it), a risk tier (so
+the gate knows what it is letting through), and a function. Nothing here trusts
+its arguments: paths are resolved and confined to the project root, output is
+truncated, and timeouts are enforced.
+"""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from . import context, risk
+from .gates import DESTRUCTIVE, EXEC, READ, WRITE, Denied
+from .vendor import mask_cmd
+
+MAX_OUTPUT = 20000
+MAX_READ_LINES = 2000
+
+VERIFY_CANDIDATES = [
+    ("pytest.ini", ["python3", "-m", "pytest", "-q"]),
+    ("pyproject.toml", ["python3", "-m", "pytest", "-q"]),
+    ("Cargo.toml", ["cargo", "test", "--quiet"]),
+    ("go.mod", ["go", "test", "./..."]),
+    ("package.json", ["npm", "test", "--silent"]),
+    ("Makefile", ["make", "test"]),
+]
+
+
+class ToolError(RuntimeError):
+    pass
+
+
+class Tool:
+    def __init__(self, name: str, description: str, parameters: dict, tier: str,
+                 fn: Callable[["ToolContext", dict], str]):
+        self.name = name
+        self.description = description
+        self.parameters = parameters
+        self.tier = tier
+        self.fn = fn
+
+    def schema(self) -> dict:
+        return {"name": self.name, "description": self.description, "parameters": self.parameters}
+
+
+def _obj(props: Dict[str, dict], required: Optional[List[str]] = None) -> dict:
+    return {"type": "object", "properties": props, "required": required or [],
+            "additionalProperties": False}
+
+
+S = {"type": "string"}
+I = {"type": "integer"}
+
+
+class ToolContext:
+    """Everything a tool is allowed to touch, in one object."""
+
+    def __init__(self, root: Path, gate, undo, session, index: Optional[context.RepoIndex] = None,
+                 skills=None, allow_outside: bool = False, catalogue=None):
+        self.root = Path(root).resolve()
+        self.gate = gate
+        self.undo = undo
+        self.session = session
+        self.index = index
+        self.skills = skills
+        self.catalogue = catalogue
+        self.allow_outside = allow_outside
+        self.todos: List[Dict[str, str]] = []
+
+    def path(self, raw: str) -> Path:
+        p = Path(os.path.expanduser(str(raw)))
+        if not p.is_absolute():
+            p = self.root / p
+        try:
+            resolved = p.resolve()
+        except OSError:
+            resolved = p
+        if not self.allow_outside:
+            try:
+                resolved.relative_to(self.root)
+            except ValueError:
+                raise ToolError("path escapes the project root: %s" % raw)
+        return resolved
+
+    def rel(self, p: Path) -> str:
+        try:
+            return str(Path(p).resolve().relative_to(self.root))
+        except ValueError:
+            return str(p)
+
+
+# ---------------------------------------------------------------------------
+# file tools
+# ---------------------------------------------------------------------------
+def _read_file(ctx: ToolContext, a: dict) -> str:
+    p = ctx.path(a["path"])
+    if not p.is_file():
+        near = [x for x in (ctx.index.files if ctx.index and ctx.index.built else []) if Path(x).name == p.name][:5]
+        hint = (" Did you mean: " + ", ".join(near)) if near else ""
+        return "ERROR: no such file: %s.%s" % (a["path"], hint)
+    start = max(1, int(a.get("start_line") or 1))
+    end = int(a.get("end_line") or 0)
+    try:
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as e:
+        return "ERROR: %s" % e
+    if end <= 0:
+        end = min(len(lines), start + MAX_READ_LINES - 1)
+    chunk = lines[start - 1:end]
+    body = "\n".join("%5d| %s" % (start + i, line) for i, line in enumerate(chunk))
+    more = "" if end >= len(lines) else "\n[... %d more lines]" % (len(lines) - end)
+    return body + more
+
+
+def _write_file(ctx: ToolContext, a: dict) -> str:
+    p = ctx.path(a["path"])
+    content = a.get("content") or ""
+    ctx.gate.check(WRITE, "write %s (%d bytes)" % (ctx.rel(p), len(content)))
+    if p.exists() and p.is_file():
+        old = p.read_text(encoding="utf-8", errors="replace")
+        if old == content:
+            return "unchanged: %s" % ctx.rel(p)
+    ctx.undo.snapshot(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+    ctx.session.writes += 1
+    ctx.session.event("write", path=ctx.rel(p), bytes=len(content))
+    return "wrote %s (%d bytes)" % (ctx.rel(p), len(content))
+
+
+def _edit_file(ctx: ToolContext, a: dict) -> str:
+    p = ctx.path(a["path"])
+    if not p.is_file():
+        return "ERROR: no such file: %s" % a["path"]
+    old = p.read_text(encoding="utf-8", errors="replace")
+    find, repl = a.get("old_string") or "", a.get("new_string") or ""
+    if not find:
+        return "ERROR: old_string is required"
+    count = old.count(find)
+    if count == 0:
+        return "ERROR: old_string not found in %s. Read the file and copy the exact text." % a["path"]
+    if count > 1 and not a.get("replace_all"):
+        return "ERROR: old_string appears %d times; add more context or set replace_all" % count
+    new = old.replace(find, repl) if a.get("replace_all") else old.replace(find, repl, 1)
+    ctx.gate.check(WRITE, "edit %s" % ctx.rel(p))
+    ctx.undo.snapshot(p)
+    p.write_text(new, encoding="utf-8")
+    ctx.session.writes += 1
+    ctx.session.event("edit", path=ctx.rel(p), replaced=count if a.get("replace_all") else 1)
+    return "edited %s (%d replacement%s)" % (ctx.rel(p), count if a.get("replace_all") else 1,
+                                             "s" if count > 1 else "")
+
+
+def _list_dir(ctx: ToolContext, a: dict) -> str:
+    p = ctx.path(a.get("path") or ".")
+    if not p.is_dir():
+        return "ERROR: not a directory: %s" % a.get("path")
+    rows = []
+    for child in sorted(p.iterdir(), key=lambda x: (x.is_file(), x.name)):
+        if child.name in context.SKIP_DIRS:
+            continue
+        size = ""
+        if child.is_file():
+            try:
+                size = " %d B" % child.stat().st_size
+            except OSError:
+                pass
+        rows.append("%s%s%s" % (child.name + ("/" if child.is_dir() else ""), size,
+                                "" ))
+        if len(rows) >= 300:
+            rows.append("[... truncated]")
+            break
+    return "\n".join(rows) or "(empty)"
+
+
+def _glob(ctx: ToolContext, a: dict) -> str:
+    pattern = a["pattern"]
+    base = ctx.path(a.get("path") or ".")
+    hits = []
+    for p in base.rglob("*"):
+        if any(part in context.SKIP_DIRS for part in p.parts):
+            continue
+        if p.is_file() and (fnmatch.fnmatch(p.name, pattern) or fnmatch.fnmatch(str(p), pattern)
+                            or fnmatch.fnmatch(ctx.rel(p), pattern)):
+            hits.append(ctx.rel(p))
+        if len(hits) >= 200:
+            break
+    return "\n".join(sorted(hits)) or "no matches for %s" % pattern
+
+
+def _grep(ctx: ToolContext, a: dict) -> str:
+    pat = a["pattern"]
+    try:
+        rx = re.compile(pat, re.I if a.get("ignore_case") else 0)
+    except re.error as e:
+        return "ERROR: bad regex: %s" % e
+    base = ctx.path(a.get("path") or ".")
+    limit = int(a.get("max_results") or 60)
+    out = []
+    files = [base] if base.is_file() else context.walk(base, limit=4000)
+    for f in files:
+        try:
+            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if rx.search(line):
+                    out.append("%s:%d: %s" % (ctx.rel(f), n, line.strip()[:200]))
+                    if len(out) >= limit:
+                        return "\n".join(out) + "\n[... more matches]"
+        except OSError:
+            continue
+    return "\n".join(out) or "no matches for %s" % pat
+
+
+# ---------------------------------------------------------------------------
+# shell and git
+# ---------------------------------------------------------------------------
+def _run_shell(ctx: ToolContext, a: dict) -> str:
+    cmd = (a.get("command") or "").strip()
+    if not cmd:
+        return "ERROR: command is required"
+    timeout = min(int(a.get("timeout") or 120), 600)
+    verdict = risk.classify(cmd, cwd=ctx.root, deny_paths=getattr(ctx.gate, "deny_paths", ()))
+    ctx.gate.check(EXEC, "run: %s" % mask_cmd(cmd)[:160], {"command": cmd})
+    ctx.session.tool_calls += 0
+    try:
+        proc = subprocess.run(cmd, shell=True, cwd=str(ctx.root), capture_output=True,
+                              text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "ERROR: timed out after %ds: %s" % (timeout, cmd)
+    out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+    out = out.strip()
+    if len(out) > MAX_OUTPUT:
+        out = out[:MAX_OUTPUT] + "\n[... truncated %d chars]" % (len(out) - MAX_OUTPUT)
+    ctx.session.event("shell", command=mask_cmd(cmd)[:200], code=proc.returncode, risk=verdict["level"])
+    return "exit %d (risk %s)\n%s" % (proc.returncode, verdict["level"], out or "(no output)")
+
+
+def _git(ctx: ToolContext, a: dict) -> str:
+    action = (a.get("action") or "status").lower()
+    extra = (a.get("args") or "").strip()
+    allowed = {"status", "diff", "log", "show", "add", "commit", "branch", "stash", "restore"}
+    if action not in allowed:
+        return "ERROR: action must be one of %s" % ", ".join(sorted(allowed))
+    if action in ("commit", "add", "restore", "stash"):
+        ctx.gate.check(WRITE, "git %s %s" % (action, extra))
+    cmds = {
+        "status": "git status --short --branch",
+        "diff": "git diff " + extra,
+        "log": "git log --oneline -20 " + extra,
+        "show": "git show --stat " + extra,
+        "add": "git add " + (extra or "-A"),
+        "commit": "git commit -m " + json.dumps(extra or "samhati: checkpoint"),
+        "branch": "git branch --show-current",
+        "stash": "git stash " + extra,
+        "restore": "git restore " + extra,
+    }
+    return _run_shell(ctx, {"command": cmds[action], "timeout": 60})
+
+
+# ---------------------------------------------------------------------------
+# knowledge tools
+# ---------------------------------------------------------------------------
+def _search_code(ctx: ToolContext, a: dict) -> str:
+    if ctx.index is None:
+        return "ERROR: no index"
+    hits = ctx.index.search(a["query"], k=int(a.get("k") or 8))
+    if not hits:
+        return "no matches for %s" % a["query"]
+    return "\n".join("%s  (score %s)%s" % (
+        h["path"], h["score"],
+        ("\n    " + ", ".join(h["symbols"])) if h["symbols"] else "") for h in hits)
+
+
+def _repo_map(ctx: ToolContext, a: dict) -> str:
+    if ctx.index is None:
+        return "ERROR: no index"
+    text = ctx.index.outline(limit_files=int(a.get("limit") or 40))
+    return text or "(no symbols found)"
+
+
+def _list_skills(ctx: ToolContext, a: dict) -> str:
+    if not ctx.skills:
+        return "no skills installed"
+    return ctx.skills.index() or "no skills installed"
+
+
+def _load_skill(ctx: ToolContext, a: dict) -> str:
+    if not ctx.skills:
+        return "ERROR: no skill library"
+    name = a["name"]
+    skill = ctx.skills.load(name)
+    if not skill:
+        return "ERROR: no such skill: %s. Available: %s" % (name, ", ".join(list(ctx.skills.skills)[:40]))
+    files = ctx.skills.files(name)
+    extra = ("\n\nFiles in this skill (read them with read_file): " + ", ".join(files)) if files else ""
+    return "# Skill: %s\n\n%s%s" % (skill.name, skill.body, extra)
+
+
+def _search_skills(ctx: ToolContext, a: dict) -> str:
+    cat = ctx.catalogue
+    if cat is None or not cat.rows:
+        return "no catalogue installed (run `samhati skills sync`)"
+    hits = cat.search(a["query"], k=int(a.get("k") or 10))
+    if not hits:
+        return "nothing in the catalogue matches %s (%d skills indexed)" % (a["query"], cat.count)
+    rows = []
+    for h in hits:
+        rows.append("- %s  [%s]\n    %s" % (h.get("id"), h.get("category"),
+                                          (h.get("description") or "")[:220]))
+    return "%d of %d skills match:\n%s\n\nInstall or read one with load_skill(name)." % (
+        len(hits), cat.count, "\n".join(rows))
+
+
+def _todo(ctx: ToolContext, a: dict) -> str:
+    action = (a.get("action") or "write").lower()
+    if action == "read":
+        if not ctx.todos:
+            return "(no todos)"
+        return "\n".join("%d. [%s] %s" % (i + 1, t.get("status", "pending"), t.get("text", ""))
+                         for i, t in enumerate(ctx.todos))
+    items = a.get("items") or []
+    ctx.todos = [{"text": str(t), "status": "pending"} for t in items]
+    ctx.session.event("todo", count=len(ctx.todos))
+    return "plan set (%d steps):\n" % len(ctx.todos) + "\n".join(
+        "%d. %s" % (i + 1, t["text"]) for i, t in enumerate(ctx.todos))
+
+
+def _verify(ctx: ToolContext, a: dict) -> str:
+    ok, cmd, out = run_verification(ctx.root, a.get("command"))
+    ctx.session.verified = ok
+    ctx.session.verify_output = out
+    ctx.session.event("verify", command=cmd, ok=ok)
+    return "%s  (%s)\n%s" % ("PASS" if ok else "FAIL", cmd or "no verifier found", out[:6000])
+
+
+def run_verification(root: Path, command: Optional[str] = None) -> tuple:
+    """Run the project's own tests. This is the only thing that may set verified."""
+    if command:
+        cmd = command
+    else:
+        cmd = ""
+        for marker, candidate in VERIFY_CANDIDATES:
+            if (root / marker).is_file():
+                cmd = " ".join(candidate)
+                break
+    if not cmd:
+        return False, "", "no verifier found (no pytest.ini/pyproject/Cargo.toml/go.mod/package.json/Makefile)"
+    try:
+        proc = subprocess.run(cmd, shell=True, cwd=str(root), capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        return False, cmd, "timed out after 600s"
+    out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+    return proc.returncode == 0, cmd, out[:MAX_OUTPUT]
+
+
+def _web_fetch(ctx: ToolContext, a: dict) -> str:
+    url = a["url"]
+    if not url.startswith(("http://", "https://")):
+        return "ERROR: url must be http(s)"
+    ctx.gate.check(EXEC, "fetch %s" % url, {"command": "curl " + url})
+    import urllib.request
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "samhati/0.1"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read(600_000).decode("utf-8", "replace")
+    except Exception as e:
+        return "ERROR: %s" % e
+    text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", raw)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:MAX_OUTPUT]
+
+
+# ---------------------------------------------------------------------------
+def default_tools(include_web: bool = True) -> List[Tool]:
+    tools = [
+        Tool("read_file", "Read a file with line numbers. Always read before you edit.",
+             _obj({"path": S, "start_line": I, "end_line": I}, ["path"]), READ, _read_file),
+        Tool("write_file", "Create or overwrite a file with exact content.",
+             _obj({"path": S, "content": S}, ["path", "content"]), WRITE, _write_file),
+        Tool("edit_file", "Replace an exact string in a file. old_string must match byte for byte.",
+             _obj({"path": S, "old_string": S, "new_string": S, "replace_all": {"type": "boolean"}},
+                  ["path", "old_string", "new_string"]), WRITE, _edit_file),
+        Tool("list_dir", "List a directory.",
+             _obj({"path": S}), READ, _list_dir),
+        Tool("glob", "Find files by glob pattern, e.g. **/*.py.",
+             _obj({"pattern": S, "path": S}, ["pattern"]), READ, _glob),
+        Tool("grep", "Search file contents with a regular expression.",
+             _obj({"pattern": S, "path": S, "max_results": I, "ignore_case": {"type": "boolean"}},
+                  ["pattern"]), READ, _grep),
+        Tool("run_shell", "Run a shell command in the project root. Output is truncated.",
+             _obj({"command": S, "timeout": I}, ["command"]), EXEC, _run_shell),
+        Tool("git", "Git helper: status, diff, log, show, add, commit, branch, stash, restore.",
+             _obj({"action": S, "args": S}), WRITE, _git),
+        Tool("search_code", "Ranked search over the repository by meaning-adjacent keywords.",
+             _obj({"query": S, "k": I}, ["query"]), READ, _search_code),
+        Tool("repo_map", "Outline of symbols per file, to orient yourself cheaply.",
+             _obj({"limit": I}), READ, _repo_map),
+        Tool("list_skills", "List installed agent skills.",
+             _obj({}), READ, _list_skills),
+        Tool("search_skills", "Search the full skill catalogue (1,600+ skills) by intent. "
+             "Use this before load_skill when you are not sure what is installed.",
+             _obj({"query": S, "k": I}, ["query"]), READ, _search_skills),
+        Tool("load_skill", "Load a skill's full instructions by name.",
+             _obj({"name": S}, ["name"]), READ, _load_skill),
+        Tool("todo", "Write or read the plan for this task.",
+             _obj({"action": S, "items": {"type": "array", "items": S}}), READ, _todo),
+        Tool("verify", "Run the project's tests. This is the only proof a change works.",
+             _obj({"command": S}), EXEC, _verify),
+    ]
+    if include_web:
+        tools.append(Tool("web_fetch", "Fetch a URL and return it as plain text.",
+                          _obj({"url": S}, ["url"]), EXEC, _web_fetch))
+    return tools
+
+
+class Registry:
+    def __init__(self, tools: Optional[List[Tool]] = None):
+        self.tools = {t.name: t for t in (tools or default_tools())}
+
+    def schemas(self) -> List[dict]:
+        return [t.schema() for t in self.tools.values()]
+
+    def names(self) -> List[str]:
+        return list(self.tools)
+
+    def execute(self, name: str, args: dict, ctx: ToolContext) -> str:
+        tool = self.tools.get(name)
+        if not tool:
+            close = [n for n in self.tools if name.lower() in n or n in name.lower()]
+            return "ERROR: unknown tool %s%s" % (name, (". Did you mean %s?" % ", ".join(close)) if close else "")
+        ctx.session.tool_calls += 1
+        try:
+            return tool.fn(ctx, args or {})
+        except Denied as e:
+            ctx.session.denied += 1
+            ctx.session.event("denied", tool=name, reason=str(e))
+            return "DENIED: %s" % e
+        except ToolError as e:
+            return "ERROR: %s" % e
+        except Exception as e:  # a tool must never take the loop down
+            ctx.session.event("tool_error", tool=name, error=str(e))
+            return "ERROR: %s: %s" % (type(e).__name__, e)

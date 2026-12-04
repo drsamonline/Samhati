@@ -1,0 +1,89 @@
+# NOTICE
+
+Samhati is © 2026 Dr Sohil Momin, licensed **PolyForm Noncommercial 1.0.0**.
+
+Required Notice: Copyright 2026 Dr Sohil Momin (https://github.com/drsamonline/Samhati)
+
+Samhati is built from the drsamonline estate. Some code is **taken directly** from
+repositories under the same licence; the rest is design-level borrowing from both the
+estate and the wider open-source coding-agent ecosystem. Both are recorded here.
+
+---
+
+## Code taken directly
+
+### pico — https://github.com/drsamonline/pico (PolyForm Noncommercial 1.0.0)
+
+Vendored into `samhati/vendor/pico.py`. Each function states its source file and what
+changed.
+
+| Function | Source | Change |
+|---|---|---|
+| `mask_cmd()` | `pico/pico/base.py` | Extended. pico masks `remember/contact/site` and `telegram/llm token`; a coding agent leaks through HTTP headers, `--password`-style flags and bare provider keys, so those patterns were added, along with `sk-…`, `sk-ant-…`, `ghp_…`, `AIza…`, `xox…` and JWT shapes. Applied to every match rather than the first. |
+| `utf8_console()` | `pico/pico/base.py` | Behaviour unchanged. Prevents a `UnicodeEncodeError` on a cp1252 Windows console. |
+| `RotatingLedger` | `pico/pico/ledger.py` (`LedgerMixin._append_ledger`) | Lifted as a class. pico rotates a 5,000-line cap keeping 5 generations and anything under 30 days old; Samhati keeps that policy and reuses it for `.samhati/runs.jsonl`, which in v0.1 grew without limit. |
+
+### skills — https://github.com/drsamonline/skills
+
+`samhati/data/index.json` is the catalogue metadata (id, name, category, description, tags) for
+all 1,610 skills, generated from that repository's `catalog.json`. The skill bodies are
+not vendored: `samhati skills sync` clones the repository and points `skills_dirs` at it,
+so there is one copy on disk rather than a 96 MB duplicate inside this repo.
+
+`skills/samhati/SKILL.md` is original to this repository.
+
+---
+
+## Design taken from the estate
+
+- **sui** — https://github.com/drsamonline/sui (MIT). A route is usable because it answered
+  a probe. A 401 never rests a route; a 5xx does. Paid routes are never silently chosen.
+  `samhati/providers.py` follows that discipline and treats sui as the preferred local
+  endpoint.
+- **KILN** — https://github.com/drsamonline/KILN. The deterministic tier: the boring 90%
+  belongs in a compiler, not a model.
+- **lm-kit** — https://github.com/drsamonline/lm-kit. The three-tier model ladder: no
+  model, a small local model, your own key.
+- **search-kit** — https://github.com/drsamonline/search-kit. Zero-dependency inverted
+  index with tf-idf ranking and fuzzy matching. `samhati/context.py` is a Python port of
+  the approach, not of the file.
+- **weft8-kit** — https://github.com/drsamonline/weft8-kit. The step-limited, auditable
+  rule engine small enough to sign off — the model for `max_steps` and the single bounded
+  repair turn.
+- **forge** — https://github.com/drsamonline/forge (private). Bounded attempts with a
+  dead-letter, loop-safety guards, and the rule that `status=done` is never written until
+  the change is proven. `samhati/agent.py` enforces it.
+- **registry** — https://github.com/drsamonline/registry. Machine-readable estate truth
+  (`repos.json`, `deps.json`, `catalog.json`), read by `samhati/fleet.py`.
+- **ai-bridge** — https://github.com/drsamonline/ai-bridge. The no-key editor path that
+  motivated a tier needing no credentials at all.
+
+## Design taken from elsewhere
+
+- **jcode** — https://github.com/1jehuang/jcode (MIT). The `command-risk` crate's design is
+  the direct model for `samhati/risk.py`: classify by blast radius rather than command
+  name, four levels, a catastrophic tier that is an absolute path deny independent of
+  parsing, bias toward recall, and the stated limitation that a static parser is not a
+  sandbox. jcode's documentation records why it exists (issue #604).
+- **aider** — https://github.com/Aider-AI/aider (Apache-2.0). Exact-string edit discipline
+  and the repo-map idea.
+- **opencode** — https://github.com/anomalyco/opencode (MIT). Agent / tool / session
+  separation; code mode as a direction.
+- **OpenClaw** — https://github.com/openclaw/openclaw (MIT). The tools / skills / plugins
+  split and the architecture case for a trusted gateway with untrusted execution and policy
+  enforced by code. ClawHub's versioned `SKILL.md` registry pattern informs
+  `samhati/skills.py`.
+- **Continue** — https://github.com/continuedev/continue (Apache-2.0) and **Qwen Code** —
+  https://github.com/qwenLM/qwen-code (Apache-2.0). Rules files and the `AGENTS.md`
+  convention that `samhati init` writes.
+- **Continue's rules.md**, **awesome-code-agents**, **awesome-ai-agents** — catalogues
+  consulted for the tool surface and the interface set.
+
+## Licence compatibility
+
+Everything in the drsamonline estate that this repository draws on — pico, KILN, lm-kit,
+search-kit, weft8-kit, registry, ai-bridge, skills — is PolyForm Noncommercial 1.0.0, and
+Samhati now carries the same licence, so code can move between them without friction.
+`sui` is MIT and permissive upward. The external projects above are MIT or Apache-2.0;
+only design was taken from them, so no notice beyond this file is required — and it is
+given anyway.

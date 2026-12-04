@@ -1,0 +1,17 @@
+{
+  "$schema": "./samhati.schema.json",
+  "provider": "auto",
+  "model": "auto",
+  "max_steps": 40,
+  "context_tokens": 60000,
+  "verify": true,
+  "permissions": {
+    "read": "allow",
+    "write": "allow",
+    "exec": "ask",
+    "destructive": "deny"
+  },
+  "deny_paths": [],
+  "skills_dirs": [],
+  "providers": {}
+}
