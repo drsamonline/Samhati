@@ -420,7 +420,10 @@ def parse_macho(data: bytes) -> Dict[str, Any]:
                     continue
                 inner = parse_macho(data[offset:offset + size])
                 if inner.get("machine"):
-                    for key in ("bits", "machine", "filetype", "protections", "needed"):
+                    # Copy everything the slice parsed. Missing "sections" here is why a
+                    # real macOS binary reported an empty section table.
+                    for key in ("bits", "machine", "filetype", "protections", "needed",
+                                "sections", "imports", "interp"):
                         if inner.get(key):
                             out[key] = inner[key]
                     out["facts"].append(Fact("slice %d" % i, "%s %d-bit" % (
