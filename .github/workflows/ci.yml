@@ -12,7 +12,8 @@ permissions:
 jobs:
   test:
     name: py${{ matrix.python }}
-    runs-on: ubuntu-latest
+    # ubuntu-22.04: 3.9 is not published for the 26.04 image yet
+    runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
