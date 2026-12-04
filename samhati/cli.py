@@ -570,6 +570,30 @@ def _cost_line(summary: Dict[str, Any]) -> str:
     return "%s  %s" % (tokens, money)
 
 
+def cmd_code(args: argparse.Namespace) -> int:
+    from . import codemode
+    source = Path(args.file).read_text(encoding="utf-8") if args.file else args.program
+    if not source:
+        print("usage: samhati code \"print(len(list_dir()))\"  (or --file prog.py)",
+              file=sys.stderr)
+        return 2
+    # the same read-only surface the agent gets, built outside an agent run
+    from . import gates, session as session_mod, skills as skills_mod, tools as tools_mod
+    from .undo import UndoLog
+    root = Path.cwd()
+    sess = session_mod.Session(root=root / ".samhati", task="code mode")
+    ctx = tools_mod.ToolContext(root=root, gate=gates.Gate({}, prompter=None),
+                                undo=UndoLog(root / ".samhati"), session=sess,
+                                index=None, skills=skills_mod.SkillLibrary([]))
+    registry = tools_mod.Registry()
+    ctx.registry = registry
+    tools_map = tools_mod.code_mode_tools(
+        ctx, ["read_file", "list_dir", "glob", "grep", "repo_map", "re_suspect"])
+    result = codemode.run(source, tools_map)
+    print(codemode.to_json(result) if args.json else codemode.render(result))
+    return 0 if result.get("ok") else 1
+
+
 def cmd_lsp(args: argparse.Namespace) -> int:
     from . import lsp as lsp_mod
     if not args.path:
@@ -936,6 +960,12 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--allow-local", action="store_true")
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
+
+    cm = sub.add_parser("code", help="run one small program that calls the read-only tools")
+    cm.add_argument("program", nargs="?", default=None)
+    cm.add_argument("--file", default=None)
+    cm.add_argument("--json", action="store_true")
+    cm.set_defaults(func=cmd_code)
 
     ls = sub.add_parser("lsp", help="definitions, references and diagnostics from a language server")
     ls.add_argument("path", nargs="?", default=None)

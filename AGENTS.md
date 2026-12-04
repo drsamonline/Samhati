@@ -22,6 +22,7 @@ samhati/
   reverse.py    ELF/PE/Mach-O parsing, entropy, strings, evidence table
   webclone.py   page capture, DESIGN.md tokens, fidelity scoring
   delegate.py   parallel tasks, one worktree each, never merged
+  codemode.py   the restricted interpreter behind code mode
   lsp.py        language server client: definitions, references, diagnostics
   plugins.py    the plugin API: discovery, consent, static inspection
   paths.py      the only place a path becomes a string (always POSIX)

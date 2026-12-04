@@ -41,9 +41,11 @@ RULES = [
      "A credential looks hard-coded", "Read it from the environment; never commit it."),
 
     # -- code execution --------------------------------------------------
-    ("py-eval", HIGH, "python", re.compile(r"(?<![\w.])eval\s*\("),
+    # A definition is not a call: `def eval(self, node)` is a method name, and a scanner
+    # that reports its own vocabulary teaches people to ignore it.
+    ("py-eval", HIGH, "python", re.compile(r"(?<![\w.])(?<!def )eval\s*\("),
      "eval() executes arbitrary code", "Use ast.literal_eval for data, or an explicit parser."),
-    ("py-exec", HIGH, "python", re.compile(r"(?<![\w.])exec\s*\("),
+    ("py-exec", HIGH, "python", re.compile(r"(?<![\w.])(?<!def )exec\s*\("),
      "exec() executes arbitrary code", "Remove it, or isolate it behind an explicit allowlist."),
     ("py-pickle", HIGH, "python", re.compile(r"\b(?:pickle|cPickle|dill|marshal)\.loads?\s*\("),
      "Unpickling untrusted data is remote code execution",
@@ -96,7 +98,7 @@ RULES = [
      "Use a whitelisting ObjectInputFilter, or JSON."),
     ("php-code-exec", HIGH, "php", re.compile(r"\b(?:eval|system|shell_exec|passthru|popen)\s*\("),
      "Shell or code execution in PHP", "Avoid it; if unavoidable, escapeshellarg every part."),
-    ("rb-eval", HIGH, "ruby", re.compile(r"(?<![\w.])eval\s*\("),
+    ("rb-eval", HIGH, "ruby", re.compile(r"(?<![\w.])(?<!def )eval\s*\("),
      "eval executes arbitrary code", "Use a parser."),
     ("c-unsafe-string", HIGH, "c", re.compile(r"\b(?:strcpy|strcat|sprintf|gets|scanf)\s*\("),
      "Unbounded string copy — buffer overflow", "Use strlcpy/strlcat/snprintf and check lengths."),

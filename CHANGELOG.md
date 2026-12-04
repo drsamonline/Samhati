@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.4.0 — 2026-12-04
+
+Code mode: one program instead of twenty round trips.
+
+### Added
+
+- **`samhati code 'PROGRAM'`** and a **`code_mode` tool** — the model writes a small
+  program that calls the read-only tools, so a loop over fifty files is one turn.
+- A **restricted Python subset**: loops, conditionals, comprehensions, f-strings, dicts,
+  sets, string methods and a small builtin set. No imports, no classes, no functions, no
+  `try`, no `with`, no dunder, no attribute outside a whitelist.
+- **Budgets** on steps, tool calls and output, each with a message that says which ran out.
+- Line-oriented tools return a **list** in code mode, so `for path in glob("*")` iterates
+  paths rather than characters.
+
+### Security
+
+- Write-only tools are **not in the namespace**: a write from inside a program would bypass
+  the gate's per-call approval.
+- Every refusal names the node and the reason, so a model learns the boundary instead of
+  guessing at it.
+- The allowlist and the refusal list are asserted not to overlap, and every refusal is
+  tested. Each test is a claim that the interpreter cannot do that thing.
+
 ## 1.3.0 — 2026-12-04
 
 Language servers: definitions and references from a compiler, not a regex.

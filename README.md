@@ -318,6 +318,57 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Code mode: one program instead of twenty round trips
+
+```bash
+samhati code 'for f in sorted(glob("*")):
+    text = read_file(f)
+    print(f, len(text.strip()))'
+```
+
+```
+a.txt 8
+b.py 27
+total: 3
+
+4 tool call(s): glob, read_file, read_file, read_file
+```
+
+The model writes a program; the host runs a **restricted subset** of Python against the
+read-only tools. Twenty file reads become one turn instead of twenty.
+
+| Allowed | Refused, with the reason |
+|---|---|
+| `for`, `if`, `while`, `break`, `continue` | `import` — the tools are already in scope |
+| comprehensions, f-strings, dicts, sets | `def`, `class`, `lambda` |
+| `len`, `sorted`, `range`, `enumerate`, `zip`, `sum`, `min`, `max`, `any`, `all` | `try`, `with`, `raise`, `del` |
+| string methods, `dict.get/keys/values/items` | any dunder, any other attribute |
+
+```
+$ samhati code 'import os'
+[refused] no imports: the tools are already in scope
+
+$ samhati code 'open("/etc/passwd").read()'
+[error] name 'open' is not defined. Available tools: glob, grep, list_dir, ...
+
+$ samhati code 'x = "a"; print(x.__class__)'
+[refused] attribute '__class__' is private and not available
+
+$ samhati code 'while True: pass'
+[budget] step budget of 20000 exhausted
+```
+
+**This is not a sandbox for untrusted code.** It is a restriction on what the model's
+program may express — a language that cannot say `import` cannot import. Budgets bound
+steps, tool calls and output. Write-only tools are not in the namespace at all, because a
+write from inside a program would bypass the gate's per-call approval.
+
+Tools return a **list** for line-oriented results (`glob`, `grep`, `list_dir`,
+`search_code`, `repo_map`), so `for path in glob("*")` iterates paths rather than
+characters. `read_file` returns the file as a string, which is what it is.
+
+---
+
 ## Language servers: the compiler's opinion, not a regex
 
 ```bash
@@ -748,6 +799,7 @@ samhati eval               deterministic eval suite  [--task ID] [--json] [--sav
 samhati plugins            list · check · enable · disable · new
 samhati delegate "a" "b"   several tasks at once, each in its own worktree
 samhati lsp [FILE]         definitions, references, diagnostics from a language server
+samhati code 'PROGRAM'     one program calling the read-only tools, instead of N calls
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -805,7 +857,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.3.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.4.0-py3-none-any.whl
 
 # or from source
 pip install --user .

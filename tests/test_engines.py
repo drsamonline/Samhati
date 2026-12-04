@@ -164,6 +164,13 @@ class TestSecurity(unittest.TestCase):
     def test_shell_true(self):
         self.assertIn("py-shell-true", self.rules({"a.py": "subprocess.run(c, shell=True)\n"}))
 
+    def test_a_method_named_eval_is_not_a_call(self):
+        """`def eval(self, node)` is a name, not arbitrary code execution."""
+        found = self.rules({"a.py": "def eval(self, node):\n    return node\n"})
+        self.assertNotIn("py-eval", found)
+        found = self.rules({"a.py": "def f(x):\n    return eval(x)\n"})
+        self.assertIn("py-eval", found)
+
     def test_eval_and_pickle(self):
         found = self.rules({"a.py": "eval(x)\npickle.loads(b)\n"})
         self.assertIn("py-eval", found)

@@ -323,6 +323,27 @@ jobs:
           print("lsp framing, positions and diagnostics ok")
           PY
 
+      - name: Code mode refuses what it claims to refuse
+        run: |
+          python - <<'PY'
+          from samhati import codemode
+          cases = [
+              ("import os", "no imports"),
+              ("def f(): pass", "no function definitions"),
+              ("class X: pass", "no classes"),
+              ('x = "a"; print(x.__class__)', "private"),
+              ("while True: pass", "budget"),
+          ]
+          for program, expected in cases:
+              r = codemode.run(program, {}, {"max_steps": 300})
+              assert not r["ok"], program
+              assert expected in r["error"], (program, r["error"])
+          ok = codemode.run('print(sorted(["b", "a"]))', {})
+          assert ok["ok"] and ok["output"] == "['a', 'b']", ok
+          assert not (codemode.ALLOWED_NODES & set(codemode.REFUSED_NODES))
+          print("code mode holds:", len(cases), "refusals, 1 success")
+          PY
+
       - name: Catalogue is present
         run: |
           python -c "

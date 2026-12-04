@@ -86,6 +86,7 @@ class Agent:
         self.ctx = tools_mod.ToolContext(
             root=self.root, gate=self.gate, undo=self.undo, session=self.session,
             index=self.index, skills=self.skills, catalogue=self.catalogue)
+        self.ctx.registry = self.registry
         self.on_event = on_event
         self.stream = stream
         self.messages: List[Dict[str, Any]] = []

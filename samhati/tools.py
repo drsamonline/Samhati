@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import audit as audit_mod
 from . import context, diagnostics, impact as impact_mod, lang, perf as perf_mod, risk
-from . import lsp as lsp_mod, problems, reverse as reverse_mod, webclone
+from . import codemode, lsp as lsp_mod, problems, reverse as reverse_mod, webclone
 from .gates import DESTRUCTIVE, EXEC, READ, WRITE, Denied
 from .vendor import mask_cmd
 
@@ -509,6 +509,68 @@ def _fidelity(ctx: ToolContext, a: dict) -> str:
     return webclone.render_fidelity(result, url, ctx.rel(index))
 
 
+# Tools whose output is one record per line. In code mode they return a list, because
+# `for path in glob("*")` iterating the characters of a string is silent nonsense — and
+# code mode exists to make a loop over results the obvious thing to write.
+LINE_ORIENTED = {"glob", "grep", "list_dir", "search_code", "repo_map",
+                 "list_skills", "search_skills", "re_suspect"}
+
+
+def bind_tool(tool: "Tool", ctx: "ToolContext"):
+    """A callable for code mode that accepts positional or keyword arguments.
+
+    The interpreter calls `glob("*")`, a model might call `glob(pattern="*")`, and the
+    tool itself wants one dict. Binding by the schema's property order is the only
+    mapping that survives both.
+    """
+    names = list((tool.parameters.get("properties") or {}).keys())
+    line_oriented = tool.name in LINE_ORIENTED
+
+    def call(*args, **kwargs):
+        payload: Dict[str, Any] = dict(zip(names, args))
+        payload.update(kwargs)
+        text = tool.fn(ctx, payload)
+        if not line_oriented:
+            return text
+        text = str(text)
+        if text.startswith(("ERROR", "DENIED")):
+            return [text]              # one item, so the program still sees it
+        return [line for line in text.splitlines() if line.strip()]
+    call.__name__ = tool.name
+    return call
+
+
+def code_mode_tools(ctx: "ToolContext", names: Sequence[str]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    registry = getattr(ctx, "registry", None)
+    if registry is None:
+        return out
+    for name in names:
+        tool = registry.tools.get(name)
+        if tool is not None:
+            out[name] = bind_tool(tool, ctx)
+    return out
+
+
+def _code_mode(ctx: ToolContext, a: dict) -> str:
+    """Run one program that calls the read-only tools, instead of N round trips."""
+    source = a.get("program") or ""
+    if not source.strip():
+        return "ERROR: program is required"
+    # Code mode gets the read-only surface. A write from inside a program would be
+    # invisible to the gate's per-call approval, so it is not offered at all.
+    allowed = ["read_file", "list_dir", "glob", "grep", "search_code", "repo_map",
+               "load_skill", "list_skills", "search_skills", "re_suspect"]
+    tools_map = code_mode_tools(ctx, allowed)
+    if not tools_map:
+        return "ERROR: code mode has no tools available"
+    result = codemode.run(source, tools_map,
+                          {"max_steps": int(a.get("max_steps") or codemode.MAX_STEPS),
+                           "max_calls": int(a.get("max_calls") or codemode.MAX_CALLS)})
+    ctx.session.event("code_mode", ok=result.get("ok"), calls=len(result.get("calls") or []))
+    return codemode.render(result)
+
+
 def _lsp(ctx: ToolContext, a: dict) -> str:
     """Definitions, references and diagnostics from the project's language server."""
     action = (a.get("action") or "diagnostics").lower()
@@ -584,6 +646,10 @@ def default_tools(include_web: bool = True) -> List[Tool]:
              "as a short structured list instead of a wall of log. Use this instead of "
              "piping raw output through run_shell.",
              _obj({"kinds": {"type": "array", "items": S}, "limit": I, "context": I}), EXEC, _diagnose),
+        Tool("code_mode", "Run one small program that calls the read-only tools, instead of "
+             "one tool call per item. Python subset: loops, ifs, comprehensions, f-strings. "
+             "No imports, no files, no network. Write-only tools are not available here.",
+             _obj({"program": S, "max_steps": I, "max_calls": I}, ["program"]), EXEC, _code_mode),
         Tool("lsp", "Ask the project's language server: where is this defined, what "
              "references it, or what does it diagnose. Real analysis, not a regex — and it "
              "says so plainly when no server is installed.",
