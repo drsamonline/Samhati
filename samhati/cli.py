@@ -465,8 +465,9 @@ def cmd_tools(args: argparse.Namespace) -> int:
 def cmd_clone(args: argparse.Namespace) -> int:
     from . import webclone
     try:
-        cap = webclone.capture(args.url, inline=not args.no_inline, allow_local=args.allow_local)
-    except (RuntimeError, ValueError) as e:
+        cap = webclone.capture(args.url, inline=not args.no_inline, allow_local=args.allow_local,
+                               respect_robots=not args.ignore_robots)
+    except (RuntimeError, ValueError, PermissionError) as e:
         print(str(e), file=sys.stderr)
         return 1
     if cap.status >= 400:
@@ -495,8 +496,9 @@ def cmd_fidelity(args: argparse.Namespace) -> int:
         print("no index.html at %s" % against, file=sys.stderr)
         return 2
     try:
-        cap = webclone.capture(args.url, inline=False, allow_local=args.allow_local)
-    except (RuntimeError, ValueError) as e:
+        cap = webclone.capture(args.url, inline=False, allow_local=args.allow_local,
+                               respect_robots=not args.ignore_robots)
+    except (RuntimeError, ValueError, PermissionError) as e:
         print(str(e), file=sys.stderr)
         return 1
     css = index.parent / "styles.css"
@@ -660,12 +662,15 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--out", default="captured")
     cl.add_argument("--no-inline", action="store_true")
     cl.add_argument("--allow-local", action="store_true")
+    cl.add_argument("--ignore-robots", action="store_true",
+                    help="skip the robots.txt check (only if you have the right to)")
     cl.set_defaults(func=cmd_clone)
 
     fi = sub.add_parser("fidelity", help="score a rebuild against the live original")
     fi.add_argument("url")
     fi.add_argument("--against", required=True, help="directory containing index.html")
     fi.add_argument("--allow-local", action="store_true")
+    fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
 
     im = sub.add_parser("impact", help="what depends on these files, and which tests catch it")

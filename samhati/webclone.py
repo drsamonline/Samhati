@@ -162,6 +162,55 @@ def fetch(url: str, timeout: int = 20, allow_local: bool = False,
         raise RuntimeError("fetch failed for %s: %s" % (url, e))
 
 
+ROBOTS_UA = "*"
+
+
+def robots_allows(url: str, timeout: int = 10, allow_local: bool = False) -> Tuple[bool, str]:
+    """Ask robots.txt before capturing. A missing or unreadable file means allowed.
+
+    Minimal and conservative: only `User-agent: *` groups, `Disallow` and `Allow`
+    prefix rules, longest match wins. It is not a full RFC 9309 implementation, and
+    it says so rather than pretending otherwise.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return True, "non-http scheme"
+    root = "%s://%s" % (parsed.scheme, parsed.netloc)
+    try:
+        status, _, body = fetch(root + "/robots.txt", timeout=timeout,
+                                allow_local=allow_local, max_bytes=512 * 1024)
+    except (RuntimeError, ValueError):
+        return True, "robots.txt unavailable — treated as allowed"
+    if status != 200 or not body:
+        return True, "no robots.txt (HTTP %s) — treated as allowed" % status
+    text = body.decode("utf-8", "replace")
+
+    applies = False
+    rules: List[Tuple[str, str]] = []
+    for line in text.splitlines():
+        line = line.split("#")[0].strip()
+        if not line or ":" not in line:
+            continue
+        field, _, value = line.partition(":")
+        field, value = field.strip().lower(), value.strip()
+        if field == "user-agent":
+            applies = value in ("*", ROBOTS_UA)
+        elif applies and field in ("disallow", "allow"):
+            rules.append((field, value))
+
+    path = parsed.path or "/"
+    best_len, decision = -1, True
+    for field, value in rules:
+        if value == "":
+            continue
+        if path.startswith(value) and len(value) >= best_len:
+            best_len = len(value)
+            decision = field == "allow"
+    if decision:
+        return True, "robots.txt allows %s" % path
+    return False, "robots.txt disallows %s for User-agent: *" % path
+
+
 class Capture:
     def __init__(self, url: str):
         self.url = url
@@ -197,8 +246,12 @@ class Capture:
 
 
 def capture(url: str, inline: bool = True, allow_local: bool = False,
-            timeout: int = 20) -> Capture:
+            timeout: int = 20, respect_robots: bool = True) -> Capture:
     cap = Capture(url)
+    if respect_robots:
+        ok, why = robots_allows(url, timeout=timeout, allow_local=allow_local)
+        if not ok:
+            raise PermissionError(why + " (pass --ignore-robots only if you have the right to)")
     status, headers, body = fetch(url, timeout=timeout, allow_local=allow_local)
     cap.status = status
     cap.headers = {k.lower(): v for k, v in headers.items()}

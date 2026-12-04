@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/drsamonline/Samhati/main/samhati.schema.json",
+  "title": "Samhati configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "provider": { "type": "string", "default": "auto",
+      "description": "auto, or a provider id: sui, openai, anthropic, gemini, groq, openrouter, deepseek, together, mistral, xai, cerebras, ollama, llamacpp, or your own." },
+    "model": { "type": "string", "default": "auto" },
+    "max_steps": { "type": "integer", "minimum": 1, "maximum": 500, "default": 40 },
+    "context_tokens": { "type": "integer", "minimum": 1000, "default": 60000 },
+    "verify": { "type": "boolean", "default": true },
+    "permissions": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "read": { "enum": ["allow", "ask", "deny"], "default": "allow" },
+        "write": { "enum": ["allow", "ask", "deny"], "default": "allow" },
+        "exec": { "enum": ["allow", "ask", "deny"], "default": "ask" },
+        "destructive": { "enum": ["allow", "ask", "deny"], "default": "deny" }
+      }
+    },
+    "deny_paths": { "type": "array", "items": { "type": "string" } },
+    "skills_dirs": { "type": "array", "items": { "type": "string" } },
+    "providers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "kind": { "enum": ["openai", "anthropic", "gemini"] },
+          "base_url": { "type": "string" },
+          "api_key": { "type": "string", "description": "Prefer key_env over this." },
+          "key_env": { "type": "string" },
+          "model": { "type": "string" },
+          "timeout": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

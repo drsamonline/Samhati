@@ -32,7 +32,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         routes = {"/index.html": (PAGE, "text/html"), "/": (PAGE, "text/html"),
                   "/styles.css": (CSS, "text/css"),
-                  "/app.js": ("console.log('hi')", "application/javascript")}
+                  "/app.js": ("console.log('hi')", "application/javascript"),
+                  "/robots.txt": ("User-agent: *\nDisallow: /private\nAllow: /\n", "text/plain")}
         body, ctype = routes.get(self.path, ("", "text/plain"))
         if not body:
             self.send_response(404)
@@ -226,6 +227,16 @@ class TestWebClone(unittest.TestCase):
             webclone.fetch("http://127.0.0.1:9/x")
         with self.assertRaises(ValueError):
             webclone.fetch("file:///etc/passwd")
+
+    def test_robots_disallow_is_honoured(self):
+        ok, why = webclone.robots_allows(self.base + "/private/page", allow_local=True)
+        self.assertFalse(ok, why)
+        ok, why = webclone.robots_allows(self.base + "/index.html", allow_local=True)
+        self.assertTrue(ok, why)
+
+    def test_robots_blocks_capture(self):
+        with self.assertRaises(PermissionError):
+            webclone.capture(self.base + "/private/x", allow_local=True)
 
     def test_404_is_reported(self):
         cap = webclone.capture(self.base + "/nope", allow_local=True)
