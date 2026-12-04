@@ -21,6 +21,8 @@ samhati/
   impact.py     import graph, dependents, affected tests
   reverse.py    ELF/PE/Mach-O parsing, entropy, strings, evidence table
   webclone.py   page capture, DESIGN.md tokens, fidelity scoring
+  preflight.py  environment checks and install commands
+  problems.py   the per-run problem registry and the crash block
   config.py     provider discovery, config merge, the zero-setup scan
   providers.py  one chat() interface; OpenAI-compatible, Anthropic, Gemini, mock
   risk.py       deterministic blast-radius classifier (the safety floor)
@@ -66,6 +68,7 @@ python3 -m samhati risk "rm -rf ~"         # must print catastrophic
 python3 -m samhati audit --min-severity high   # must be clean in samhati/
 python3 -m samhati perf --min-severity high    # must be clean in samhati/
 python3 -m samhati re /bin/ls | head -20        # must not crash, and must cite sources
+python3 -m samhati doctor --json --no-probe     # every check must carry a status
 ```
 
 A change is not done until all three pass. `status=done` requires proof — that rule is
@@ -79,5 +82,7 @@ enforced in `agent.py` and applies to humans too.
 - A `print()` of a secret, a key, or a whole environment.
 - Auto-approving `destructive`, in any mode, for any reason.
 - A reverse-engineering feature that unpacks, decrypts or bypasses protection.
+- A `try/except` that swallows an error without recording it in `problems`.
+- A skipped check reported as a pass.
 - A claim about a binary with no source column, or a fidelity score presented as a
   screenshot diff.

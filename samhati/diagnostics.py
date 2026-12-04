@@ -306,9 +306,13 @@ def check(root: Path, kinds: Sequence[str] = ("test", "lint", "build")) -> Dict[
             code, out = run(entry["command"], root)
             missing = MISSING_TOOL.search(out or "")
             if missing and code != 0:
+                tool = missing.group(1) or missing.group(2) or "?"
+                from . import preflight
+                fix = preflight._fixes_for(tool)
                 results.append({"kind": kind, "lang": entry["lang"], "command": entry["command"],
                                 "code": code, "diagnostics": 0, "skipped": True,
-                                "reason": "tool not installed: %s" % missing.group(1),
+                                "reason": "tool not installed: %s" % tool,
+                                "fix": fix[0].command if fix else "",
                                 "output": out[-500:]})
                 continue
             parsed = parse(out, root)

@@ -84,7 +84,15 @@ def load(project: Optional[Path] = None) -> Dict[str, Any]:
         if p.is_file():
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except OSError as e:
+                from . import problems
+                problems.add("config", str(p), "unreadable: %s" % e,
+                             "check the file's permissions")
+                continue
+            except ValueError as e:
+                from . import problems
+                problems.add("config", str(p), "invalid JSON: %s" % e,
+                             "fix the syntax, or delete the file to use defaults")
                 continue
             if isinstance(data, dict):
                 cfg = _merge(cfg, data)

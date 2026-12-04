@@ -88,38 +88,64 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    from . import preflight
     cfg = config_mod.load()
-    specs = config_mod.provider_specs(cfg)
-    print(BANNER)
-    print("Python %s on %s" % (sys.version.split()[0], sys.platform))
-    print("Config: %s" % ", ".join(str(p) for p in config_mod.config_paths() if p.is_file()) or "(none — defaults)")
-    print("Project: %s" % Path.cwd())
-    print("Skills: %d installed from %d dirs" % (
-        len(skills_mod.SkillLibrary(skills_mod.SkillLibrary.default_dirs(cfg.get("skills_dirs"))).skills),
-        len(skills_mod.SkillLibrary.default_dirs(cfg.get("skills_dirs")))))
-    from . import lang
-    detected = lang.detect(Path.cwd())
-    print("Languages: %s" % (", ".join(lang.describe(l).split(" (")[0] for l in detected) or "none detected"))
-    for kind in ("test", "lint", "format", "build"):
-        cmd = lang.command(Path.cwd(), kind)
-        print("  %-7s %s" % (kind, cmd or "—"))
-    print("\nRoutes (a route is live only if it answered):\n")
-    live = 0
-    for spec in specs:
-        if not spec.get("api_key") and spec["id"] not in ("ollama", "llamacpp", "sui"):
+    checks = preflight.run(Path.cwd(), cfg=cfg, probe=not args.no_probe)
+    if args.json:
+        print(json.dumps([c.as_dict() for c in checks], indent=2))
+        return 0 if not preflight.actionable(checks) else 1
+    print(BANNER, end="")
+    print("python %s on %s · %s" % (sys.version.split()[0], sys.platform, Path.cwd()))
+    print()
+    print(preflight.render(checks, only_problems=args.only_problems))
+    todo = preflight.actionable(checks)
+    if not todo:
+        print("\nNothing missing. Every check that matters is ok.")
+        return 0
+    print("\n%d check(s) can be fixed:" % len(todo))
+    for i, c in enumerate(todo, 1):
+        print("  %d. %-26s %s" % (i, c.label, c.fixes[0].command))
+    if not args.fix:
+        print("\nRun `samhati doctor --fix` to be offered these one at a time.")
+        return 0
+    return _run_fixes(todo, cfg, assume_yes=args.yes)
+
+
+def _run_fixes(todo, cfg, assume_yes: bool = False) -> int:
+    from . import gates, preflight
+    gate = gates.Gate(cfg.get("permissions"), prompter=None)
+    gate.grant("exec")
+    failed = 0
+    for check in todo:
+        fix = check.fixes[0]
+        print("\n%s — %s" % (check.label, check.detail))
+        print("  %s" % fix.command)
+        if fix.needs == "manual" or fix.command.startswith("http"):
+            print("  manual step, skipped")
             continue
-        prov = providers.build(spec, timeout=15)
-        r = prov.probe()
-        if r["ok"]:
-            live += 1
-        print("  %-4s %-12s %-40s %s" % ("LIVE" if r["ok"] else "off", spec["id"],
-                                         (spec.get("base_url") or "")[:40],
-                                         (r.get("text") or r.get("error") or "")[:40]))
-    chosen = config_mod.resolve(cfg, specs)
-    print("\nWould use: %s" % (("%s / %s" % (chosen["id"], chosen.get("model"))) if chosen else "nothing — set a key"))
-    print("Verifier: %s" % (tools_mod.run_verification(Path.cwd())[1] or "none found in this project"))
-    print("Live routes: %d" % live)
-    return 0 if live else 1
+        if not assume_yes:
+            try:
+                answer = input("  run it? [y/N] ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if answer not in ("y", "yes"):
+                print("  skipped")
+                continue
+        print("  running...")
+        ok, output = preflight.apply(check, gate=gate)
+        if ok and preflight.recheck(check):
+            print("  fixed and verified")
+        elif ok:
+            print("  the command succeeded but the check still fails:")
+            print("  " + output.strip().splitlines()[-1][:120] if output.strip() else "  (no output)")
+            failed += 1
+        else:
+            print("  failed: %s" % (output.strip().splitlines()[-1][:160] if output.strip() else "no output"))
+            failed += 1
+    print("\n%d fix(es) did not verify. Run `samhati doctor` again to see the current state."
+          % failed if failed else "\nAll offered fixes verified.")
+    return 1 if failed else 0
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -587,7 +613,13 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--provider", default=None)
     c.set_defaults(func=cmd_chat)
 
-    sub.add_parser("doctor", help="probe every route").set_defaults(func=cmd_doctor)
+    doc = sub.add_parser("doctor", help="what is installed, what is missing, how to fix it")
+    doc.add_argument("--fix", action="store_true", help="offer to run each install command")
+    doc.add_argument("--yes", "-y", action="store_true", help="with --fix, do not ask")
+    doc.add_argument("--json", action="store_true")
+    doc.add_argument("--no-probe", action="store_true", help="skip the live provider round trip")
+    doc.add_argument("--only-problems", action="store_true")
+    doc.set_defaults(func=cmd_doctor)
     sub.add_parser("setup", help="write a config and pick a route").set_defaults(func=cmd_setup)
 
     m = sub.add_parser("mcp", help="MCP server on stdio")
@@ -690,21 +722,39 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    debug = "--debug" in argv
+    argv = [a for a in argv if a != "--debug"]
     parser = build_parser()
     args = parser.parse_args(argv)
+    args.debug = debug
     if not getattr(args, "func", None):
         # No subcommand: set up if there is no route, otherwise chat.
         cfg = config_mod.load()
         if config_mod.resolve(cfg, config_mod.provider_specs(cfg)) is None:
             return cmd_setup(args)
         return cmd_chat(args)
+    from . import problems
+    code = 0
     try:
-        return int(args.func(args))
+        code = int(args.func(args))
     except KeyboardInterrupt:
         print()
         return 130
     except BrokenPipeError:
         return 0
+    except Exception as exc:                      # noqa: BLE001 — reported, never swallowed
+        where = ""
+        if args.debug:
+            import traceback
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            where = "%s:%d" % (frame.filename, frame.lineno)
+        print(problems.error_block(exc, debug=args.debug, where=where), file=sys.stderr)
+        return 70
+    finally:
+        summary = problems.render()
+        if summary:
+            print("\n" + summary, file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":

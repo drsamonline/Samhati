@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.5.0 — 2026-12-04
+
+Nothing fails silently.
+
+### Added
+
+- **`samhati doctor`** rebuilt on an environment preflight: 26+ checks with a status
+  (`ok`/`missing`/`broken`/`degraded`/`optional`), the reason, and the **exact install command
+  for this machine** — apt, dnf, pacman, apk, brew, winget, choco, scoop, pip or npm, chosen
+  from what is actually installed. Platform-gated: a macOS-only tool on Linux says so.
+- **`samhati doctor --fix`** offers each fix, runs it through the exec gate, then **re-checks**
+  that it worked. A command that exits 0 but leaves the check failing is reported as exactly
+  that. `--yes` for unattended use.
+- **`samhati/preflight.py`** — checks for python, git, repo, writability, config, providers
+  (with a live probe), every language command the project needs, and every RE tool.
+- **`samhati/problems.py`** — a per-run registry for non-fatal problems. Unreadable files, a
+  malformed config and a missing skills dir are now printed at the end instead of vanishing.
+- **`check_environment` tool** — the agent can ask what is missing and tell the user the
+  install command, instead of guessing why something failed.
+- **Structured crash reporting.** An unhandled exception prints what broke, where, the
+  environment, and what to do; `--debug` adds the traceback. Exit code 70.
+- **`diagnose` reports what it could not run**, with the install command, separately from
+  what it ran. A skipped check is never presented as a pass.
+- **20 new tests** (159 total).
+
+### Fixed
+
+- A malformed `samhati.json` was silently ignored and replaced by defaults.
+- `python3 -m pytest` was offered when pytest was not installed (fixed in 0.3.0) — the same
+  class of bug is now caught for every language command.
+- `otool` offered `xcode-select` on Linux; the platform gate keys on the right package now.
+
 ## 0.4.0 — 2026-12-04
 
 Reverse engineering, and inspect-then-rebuild.

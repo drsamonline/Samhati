@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import audit as audit_mod
 from . import context, diagnostics, impact as impact_mod, lang, perf as perf_mod, risk
-from . import reverse as reverse_mod, webclone
+from . import problems, reverse as reverse_mod, webclone
 from .gates import DESTRUCTIVE, EXEC, READ, WRITE, Denied
 from .vendor import mask_cmd
 
@@ -378,8 +378,32 @@ def _diagnose(ctx: ToolContext, a: dict) -> str:
                     for c in result["checks"]) or "nothing to run"
     body = diagnostics.compress(diags, limit=int(a.get("limit") or 25),
                                 context=int(a.get("context") or 1), root=ctx.root)
+    skipped = [c for c in result["checks"] if c.get("skipped")]
+    note = ""
+    if skipped:
+        # A skipped check is not a pass. Say so, and say how to install the tool.
+        note = "\n\nnot checked (%d):" % len(skipped) + "".join(
+            "\n  %s — %s%s" % (c["command"], c["reason"],
+                               ("\n      fix: " + c["fix"]) if c.get("fix") else "")
+            for c in skipped)
+        ctx.session.event("diagnose_skipped", count=len(skipped))
     ctx.session.event("diagnose", checks=len(result["checks"]), diagnostics=len(diags))
-    return "ran: %s\nok: %s\n\n%s" % (ran, result["ok"], body)
+    return "ran: %s\nok: %s\n\n%s%s" % (ran, result["ok"], body, note)
+
+
+def _check_environment(ctx: ToolContext, a: dict) -> str:
+    from . import config as config_mod, preflight
+    checks = preflight.run(ctx.root, cfg=config_mod.load(), probe=bool(a.get("probe", False)))
+    problems.PROBLEMS.items.clear()
+    for c in checks:
+        if c.status in (preflight.MISSING, preflight.BROKEN, preflight.DEGRADED):
+            problems.add("missing-tool" if c.status == preflight.MISSING else "degraded",
+                         c.label, c.detail,
+                         c.fixes[0].command if c.fixes else "")
+    text = preflight.render(checks, only_problems=True)
+    if not text.strip().splitlines()[1:]:
+        return "environment is complete: nothing missing"
+    return text + "\n\nThe user must run an install command; you cannot install silently."
 
 
 def _security_scan(ctx: ToolContext, a: dict) -> str:
@@ -543,6 +567,10 @@ def default_tools(include_web: bool = True) -> List[Tool]:
              "as a short structured list instead of a wall of log. Use this instead of "
              "piping raw output through run_shell.",
              _obj({"kinds": {"type": "array", "items": S}, "limit": I, "context": I}), EXEC, _diagnose),
+        Tool("check_environment", "Report what is missing from this machine — test runners, "
+             "linters, reverse-engineering tools, provider routes — with the exact install "
+             "command for each. Use when something fails for environmental reasons.",
+             _obj({"probe": {"type": "boolean"}}), READ, _check_environment),
         Tool("security_scan", "Deterministic security scan: secrets, dangerous APIs, injection, "
              "unsafe config. No model involved.",
              _obj({"min_severity": S, "limit": I, "entropy": {"type": "boolean"}}), READ, _security_scan),

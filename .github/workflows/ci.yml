@@ -136,6 +136,31 @@ jobs:
               else:
                   raise SystemExit('NOT refused: ' + url)"
 
+      - name: Doctor reports, never crashes
+        run: |
+          set -e
+          python -m samhati doctor --json --no-probe > /tmp/doc.json
+          python -c "
+          import json
+          checks = json.load(open('/tmp/doc.json'))
+          assert checks, 'no checks'
+          assert any(c['id'] == 'python' for c in checks)
+          for c in checks:
+              assert c['status'] in ('ok','missing','broken','degraded','optional'), c
+              if c['status'] in ('missing','broken','degraded'):
+                  assert c['detail'], c['id'] + ' has no reason'
+          print(len(checks), 'checks, every one with a status')"
+          python -m samhati doctor --no-probe | head -5
+
+      - name: A crash is reported, not dumped
+        run: |
+          python -c "
+          from samhati import problems
+          block = problems.error_block(RuntimeError('boom'), where='x.py:1')
+          for needle in ('Something broke', 'boom', 'x.py:1', '--debug', 'issues/new'):
+              assert needle in block, needle
+          print('crash block complete')"
+
       - name: Catalogue is present
         run: |
           python -c "

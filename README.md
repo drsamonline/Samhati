@@ -337,6 +337,96 @@ so you see *what* drifted, and the weakest three are named.
 A 100% score means text, palette and structure match — not that the page looks identical.
 That needs a renderer, and saying so is cheaper than pretending.
 
+---
+
+## Nothing fails silently
+
+The most common way an agent lies is by omission: a missing test runner reported as a
+passing suite, an unreadable file skipped without a word, a bad config quietly replaced by
+defaults. Samhati names every one of them.
+
+### `samhati doctor` — what is installed, what is not, how to fix it
+
+```
+$ samhati doctor
+26 checks: 10 ok, 1 missing, 0 broken, 0 degraded, 15 optional
+
+providers:
+  MISS  model route     no API key found and no local model answering
+        fix: export OPENAI_API_KEY=...   # or ANTHROPIC_API_KEY, GEMINI_API_KEY
+
+project:
+  MISS  Rust test       no test available (tried cargo)
+        fix: sudo apt-get install -y cargo
+  --    Python lint     no lint available (tried ruff, flake8)
+        fix: python3 -m pip install --user ruff
+```
+
+Every check carries a status — `ok`, `missing`, `broken`, `degraded`, `optional` — the
+reason it failed, and the **exact install command for your machine**: apt, dnf, pacman, apk,
+brew, winget, choco, scoop, pip or npm, chosen by what is actually present. A macOS-only
+tool on Linux says so instead of offering `xcode-select`.
+
+### `samhati doctor --fix` — offered, never silent
+
+```bash
+samhati doctor --fix          # asks before each one, then re-checks that it worked
+samhati doctor --fix --yes    # unattended, for a Dockerfile
+```
+
+A fix is only reported as fixed if the check passes afterwards. A command that exits 0 but
+leaves the check failing is reported as **"succeeded but the check still fails"** — the
+distinction that matters.
+
+### A skipped check is never a pass
+
+`samhati diagnose` separates what it ran from what it could not run:
+
+```
+ran: python3 -m pytest -q (python) exit 1
+ok: False
+
+2 error(s), 0 warning(s) across 1 file(s)
+- tests/test_x.py:5  AssertionError: 1 != 2
+
+not checked (1):
+  cargo test — tool not installed: cargo
+      fix: sudo apt-get install -y cargo
+```
+
+The agent gets the same thing through `check_environment`, and its instructions forbid
+describing a skipped check as a pass.
+
+### Problems are collected, not swallowed
+
+A per-run registry catches the non-fatal ones — an unreadable file, a malformed
+`samhati.json`, a skills directory that moved — and prints them at the end:
+
+```
+3 problem(s): config=1, unreadable=2
+  [config] /home/me/.samhati/samhati.json
+      invalid JSON: Expecting ',' delimiter: line 4 column 3
+      fix: fix the syntax, or delete the file to use defaults
+```
+
+### A crash tells you what to do
+
+```
+$ samhati run "..." 
+Something broke.
+
+  what : KeyError: 'model'
+  where: samhati/providers.py:214
+  env  : samhati 0.5.0, python 3.12.16, Linux-6.1.0
+
+  next : run the same command with --debug for a traceback.
+         If it is a bug, open an issue with this block:
+         https://github.com/drsamonline/Samhati/issues/new
+```
+
+Exit code 70, traceback on `--debug`, and no stack trace vomited at a user who did not ask
+for one.
+
 ## What it took from where
 
 Some of it is code, taken directly from repositories under the same licence; the rest is
@@ -368,7 +458,7 @@ Full list in [NOTICE](NOTICE).
 samhati                    set up if needed, then chat
 samhati run "task"         one bounded run     [--yes] [--steps N] [--json] [--no-verify]
 samhati chat               interactive session
-samhati doctor             probe every route, print what answered
+samhati doctor             what is installed, what is missing  [--fix] [--json] [--only-problems]
 samhati setup              write a config, pick a route
 samhati mcp                MCP server on stdio
 samhati serve              OpenAI-compatible endpoint  [--port 8788]
@@ -457,7 +547,7 @@ Python 3.9–3.13. No runtime dependencies, no build step, no native modules.
 python3 -m unittest discover -s tests
 ```
 
-139 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+159 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
 the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
 diagnostic parsers, the security rules, the performance rules and the import graph are all
 exercised against real fixtures in six languages, a real ELF binary, synthetic PE and
