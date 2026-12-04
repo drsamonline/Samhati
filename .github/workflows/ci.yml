@@ -263,6 +263,7 @@ jobs:
       - name: A plugin loads only when it is enabled
         run: |
           set -e
+          export PYTHONPATH="$GITHUB_WORKSPACE"   # the step runs from a temp project dir
           D=$(mktemp -d); cd "$D"
           python -m samhati plugins new demo > /dev/null
           python -m samhati plugins | grep -q disabled
@@ -280,6 +281,7 @@ jobs:
       - name: A destructive plugin is refused
         run: |
           set -e
+          export PYTHONPATH="$GITHUB_WORKSPACE"
           D=$(mktemp -d); cd "$D"
           python -m samhati plugins new wipe > /dev/null
           cat > .samhati/plugins/wipe/plugin.py <<'PY'
