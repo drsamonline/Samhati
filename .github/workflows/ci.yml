@@ -10,6 +10,28 @@ permissions:
   contents: read
 
 jobs:
+  other-os:
+    # Paths, the shell and the interpreter name differ. A coding agent that only works
+    # on Linux is a coding agent for one third of its users.
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests
+        run: python -m unittest discover -s tests
+      - name: Runs with no key set
+        run: |
+          python -m samhati --version
+          python -m samhati doctor --json --no-probe
+          python -m samhati eval
+
   wheel:
     name: wheel installs and runs
     runs-on: ubuntu-22.04

@@ -13,8 +13,25 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
+
+# On Windows the interpreter is `python`, not `python3`, and `shutil.which("python3")`
+# is None. The registry stores the POSIX spelling; this rewrites it per platform in one
+# place instead of doubling every table entry.
+_IS_WINDOWS = os.name == "nt"
+
+
+def native(cmd: Optional[str]) -> Optional[str]:
+    """Rewrite a command for this platform. Only the interpreter token changes."""
+    if not cmd or not _IS_WINDOWS:
+        return cmd
+    parts = cmd.split()
+    if parts and parts[0] in ("python3", "python"):
+        parts[0] = sys.executable or "python"
+        return " ".join(parts)
+    return cmd
 
 # Commands are tried in order; the first whose first token is on PATH wins.
 LANGS: Dict[str, dict] = {
@@ -371,13 +388,15 @@ def _available(cmd: str) -> bool:
             return importlib.util.find_spec(parts[2]) is not None
         except (ImportError, ValueError):
             return False
+    if _IS_WINDOWS and head == "python3":
+        return shutil.which("python") is not None or bool(sys.executable)
     return True
 
 
 def first_available(commands: Sequence[str]) -> Optional[str]:
     for cmd in commands or ():
         if _available(cmd):
-            return cmd
+            return native(cmd)
     return None
 
 
