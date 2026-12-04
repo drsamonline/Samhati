@@ -570,6 +570,29 @@ def _cost_line(summary: Dict[str, Any]) -> str:
     return "%s  %s" % (tokens, money)
 
 
+def cmd_lsp(args: argparse.Namespace) -> int:
+    from . import lsp as lsp_mod
+    if not args.path:
+        info = lsp_mod.available_for(Path.cwd())
+        print("languages detected: %s" % (", ".join(info["languages"]) or "none"))
+        if not info["servers"]:
+            print("no language servers needed yet")
+            return 0
+        for lang_id, server in info["servers"].items():
+            print("  %-12s %s" % (lang_id, server or "no server installed"))
+        if not info["any"]:
+            print("\nInstall one and Samhati uses it; nothing else changes.")
+            print("  python:      pip install pyright   (or: pip install python-lsp-server)")
+            print("  typescript:  npm i -g typescript-language-server typescript")
+            print("  rust:        rustup component add rust-analyzer")
+            print("  go:          go install golang.org/x/tools/gopls@latest")
+        return 0
+    result = lsp_mod.query(Path.cwd(), Path(args.path), args.action,
+                           line=args.line, col=args.col, wait=args.wait)
+    print(lsp_mod.to_json(result) if args.json else lsp_mod.render(result))
+    return 0 if result.get("ok") else 1
+
+
 def cmd_delegate(args: argparse.Namespace) -> int:
     from . import delegate as delegate_mod
     prompts = list(args.task or [])
@@ -913,6 +936,17 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--allow-local", action="store_true")
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
+
+    ls = sub.add_parser("lsp", help="definitions, references and diagnostics from a language server")
+    ls.add_argument("path", nargs="?", default=None)
+    ls.add_argument("--action", default="diagnostics",
+                    choices=["definition", "references", "diagnostics"])
+    ls.add_argument("--line", type=int, default=1)
+    ls.add_argument("--col", type=int, default=1)
+    ls.add_argument("--wait", type=float, default=10.0,
+                    help="seconds to wait for the server's diagnostics")
+    ls.add_argument("--json", action="store_true")
+    ls.set_defaults(func=cmd_lsp)
 
     dl = sub.add_parser("delegate", help="run several tasks in parallel, each in its own tree")
     dl.add_argument("task", nargs="*")

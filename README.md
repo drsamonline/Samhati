@@ -318,6 +318,43 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Language servers: the compiler's opinion, not a regex
+
+```bash
+samhati lsp                       # which servers are installed for this project
+samhati lsp app/api.py --action definition --line 5 --col 12
+samhati lsp app/api.py --action references --line 1 --col 22
+samhati lsp app/broken.py --action diagnostics
+```
+
+Samhati speaks LSP over stdio to whatever server is installed — `pylsp` or `pyright`,
+`typescript-language-server`, `rust-analyzer`, `gopls`, `clangd`, `jdtls`, and eight more.
+Nothing is bundled: they are large, they are per-language, and you probably already have
+the one your editor uses.
+
+```
+$ samhati lsp pkg/api.py --action references --line 1 --col 22
+python (pylsp): 4 location(s)
+  /tmp/lsptest/pkg/api.py:1:22
+  /tmp/pkglsptest/api.py:5:12
+  /tmp/lsptest/pkg/api.py:5:25
+  /tmp/lsptest/pkg/core.py:1:5
+```
+
+Three things this gets right that a regex cannot:
+
+| | |
+|---|---|
+| Positions | LSP is 0-based; every result here is 1-based, like your editor |
+| Server requests | a server may ask the client a question mid-session and wait; ignoring it stalls the analysis |
+| Silence | a blocking read with no timeout hangs forever, so reading happens on its own thread |
+
+**An empty result is reported as the server's answer, not a verdict.** A language server
+with no lint plugin installed returns an empty set for a file full of errors. The tool says
+so rather than implying the code is clean.
+
+---
+
 ## Delegation: several tasks at once, in isolation
 
 ```bash
@@ -710,6 +747,7 @@ samhati resume [ID]        continue a saved session
 samhati eval               deterministic eval suite  [--task ID] [--json] [--save-baseline]
 samhati plugins            list · check · enable · disable · new
 samhati delegate "a" "b"   several tasks at once, each in its own worktree
+samhati lsp [FILE]         definitions, references, diagnostics from a language server
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -767,7 +805,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.2.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.3.0-py3-none-any.whl
 
 # or from source
 pip install --user .

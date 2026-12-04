@@ -300,6 +300,29 @@ jobs:
           assert 'wipe' not in reg.names()
           print('destructive plugin refused')"
 
+      - name: The LSP client speaks the real framing
+        run: |
+          python - <<'PY'
+          import sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, ".")
+          from tests.fake_lsp import write_server
+          from samhati import lsp
+          d = Path(tempfile.mkdtemp())
+          (d / "a.py").write_text("def f():\n    return 1\n")
+          command = [sys.executable, str(write_server(d / "s.py"))]
+          c = lsp.Client(d, command, "python", timeout=15)
+          c.start()
+          try:
+              locs = c.definition(d / "a.py", 0, 0)
+              assert locs and locs[0]["line"] == 10, locs
+              diags = c.diagnostics(d / "a.py", wait=10)
+              assert diags and diags[0]["severity"] == 1, diags
+          finally:
+              c.stop()
+          print("lsp framing, positions and diagnostics ok")
+          PY
+
       - name: Catalogue is present
         run: |
           python -c "

@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import audit as audit_mod
 from . import context, diagnostics, impact as impact_mod, lang, perf as perf_mod, risk
-from . import problems, reverse as reverse_mod, webclone
+from . import lsp as lsp_mod, problems, reverse as reverse_mod, webclone
 from .gates import DESTRUCTIVE, EXEC, READ, WRITE, Denied
 from .vendor import mask_cmd
 
@@ -509,6 +509,23 @@ def _fidelity(ctx: ToolContext, a: dict) -> str:
     return webclone.render_fidelity(result, url, ctx.rel(index))
 
 
+def _lsp(ctx: ToolContext, a: dict) -> str:
+    """Definitions, references and diagnostics from the project's language server."""
+    action = (a.get("action") or "diagnostics").lower()
+    if action not in ("definition", "references", "diagnostics"):
+        return "ERROR: action must be definition, references or diagnostics"
+    path = ctx.path(a["path"]) if a.get("path") else None
+    if path is None:
+        return "ERROR: path is required"
+    result = lsp_mod.query(ctx.root, path, action, line=int(a.get("line") or 1),
+                           col=int(a.get("col") or 1), wait=float(a.get("wait") or 10))
+    ctx.session.event("lsp", action=action, path=ctx.rel(path), ok=result.get("ok"))
+    if result.get("ok") and action == "references":
+        locs = result.get("locations") or []
+        ctx.session.event("lsp_references", count=len(locs))
+    return lsp_mod.render(result)
+
+
 def _web_fetch(ctx: ToolContext, a: dict) -> str:
     url = a["url"]
     if not url.startswith(("http://", "https://")):
@@ -567,6 +584,11 @@ def default_tools(include_web: bool = True) -> List[Tool]:
              "as a short structured list instead of a wall of log. Use this instead of "
              "piping raw output through run_shell.",
              _obj({"kinds": {"type": "array", "items": S}, "limit": I, "context": I}), EXEC, _diagnose),
+        Tool("lsp", "Ask the project's language server: where is this defined, what "
+             "references it, or what does it diagnose. Real analysis, not a regex — and it "
+             "says so plainly when no server is installed.",
+             _obj({"action": S, "path": S, "line": I, "col": I, "wait": I}, ["action", "path"]),
+             READ, _lsp),
         Tool("check_environment", "Report what is missing from this machine — test runners, "
              "linters, reverse-engineering tools, provider routes — with the exact install "
              "command for each. Use when something fails for environmental reasons.",

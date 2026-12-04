@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.3.0 — 2026-12-04
+
+Language servers: definitions and references from a compiler, not a regex.
+
+### Added
+
+- **`samhati lsp`** — speaks LSP over stdio to whatever server is installed: `pylsp`,
+  `pyright`, `typescript-language-server`, `rust-analyzer`, `gopls`, `clangd`, `jdtls` and
+  eight more. `definition`, `references` and `diagnostics`.
+- **An `lsp` tool**, so the agent asks the compiler instead of guessing from filenames.
+- `samhati lsp` with no path reports which servers are installed and the install command
+  for the ones that are not.
+
+### Fixed
+
+Three bugs that only a real server exposes:
+
+- **A blocking read with no timeout.** `diagnostics()` could hang forever, so every timeout
+  in the client was decoration. Reading now happens on its own thread and the caller waits
+  on a queue.
+- **Server-to-client requests were ignored.** `pylsp` asks `window/workDoneProgress/create`
+  and `workspace/configuration` mid-session and waits for a reply; ignoring it stalls the
+  analysis and looks exactly like "no diagnostics".
+- **The first empty publish was taken as the answer.** A server commonly publishes an empty
+  set before the real analysis, so a file with errors reported none.
+
+### Honesty
+
+An empty diagnostic set is reported as *the server's answer*, not a verdict: a language
+server with no lint plugin installed returns nothing for a file full of errors. The tool
+says that instead of implying the code is clean.
+
 ## 1.2.0 — 2026-12-04
 
 Delegation: several tasks at once, in isolation.
