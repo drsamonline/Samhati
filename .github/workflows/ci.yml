@@ -176,14 +176,16 @@ jobs:
       - name: Reverse engineering works without external tools
         run: |
           set -e
-          python -m samhati re /bin/ls --no-tools --no-strings | tee /tmp/re.md
+          TARGET=/bin/ls
+          [ -f "$TARGET" ] || TARGET="$0"
+          python -m samhati re "$TARGET" --no-tools --no-strings | tee /tmp/re.md
           grep -q "Suspect report" /tmp/re.md
           grep -q "## Evidence" /tmp/re.md
-          grep -q "elf" /tmp/re.md
-          python -m samhati re /bin/ls --no-tools --no-strings --json | python -c "
+          grep -qE "elf|macho" /tmp/re.md
+          python -m samhati re "$TARGET" --no-tools --no-strings --json | python -c "
           import json,sys
           r = json.load(sys.stdin)
-          assert r['kind'] == 'elf', r['kind']
+          assert r['kind'] in ('elf', 'macho'), r['kind']
           assert r['bits'] == 64
           assert r['sha256']
           assert all(f['source'] for f in r['facts']), 'a fact has no source'

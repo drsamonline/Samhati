@@ -17,6 +17,8 @@ import re
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from .paths import rel as rel_posix
+
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv",
     "dist", "build", "target", ".next", ".nuxt", ".cache", ".mypy_cache",
@@ -140,7 +142,7 @@ class RepoIndex:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            rel = str(path.relative_to(self.root))
+            rel = rel_posix(path, self.root)
             words = tokens(text)
             if not words:
                 continue

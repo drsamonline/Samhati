@@ -15,6 +15,8 @@ import re
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
+from .paths import rel as rel_posix
+
 TEST_HINT = re.compile(r"(?:^|/)(?:tests?|spec|__tests__)/|(?:^|/)test_[^/]*$|[._-](?:test|spec)\.[a-z]+$", re.I)
 
 
@@ -61,10 +63,7 @@ def _resolve_python_relative(target: str, importer: Path, root: Path) -> Optiona
     # `from . import x` resolved against the package itself
     for cand in (base / "__init__.py",):
         if cand.is_file():
-            try:
-                return str(cand.relative_to(root))
-            except ValueError:
-                return None
+            return rel_posix(cand, root)
     return None
 
 
@@ -100,10 +99,7 @@ def _resolve_python(dotted: str, base_dir: Path, project_root: Optional[Path] = 
         base = base_dir.joinpath(*parts[:cut])
         for cand in (base.with_suffix(".py"), base / "__init__.py", base.with_suffix(".pyi")):
             if cand.is_file():
-                try:
-                    return str(cand.relative_to(project_root))
-                except ValueError:
-                    return None
+                return rel_posix(cand, project_root)
     return None
 
 
@@ -114,17 +110,11 @@ def _resolve_path(target: str, importer: Path, root: Path) -> Optional[str]:
     for suffix in ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".vue", ".svelte"):
         cand = Path(str(base) + suffix)
         if cand.is_file():
-            try:
-                return str(cand.relative_to(root))
-            except ValueError:
-                return None
+            return rel_posix(cand, root)
     for index in ("index.ts", "index.js", "index.tsx", "__init__.py", "mod.rs"):
         cand = base / index
         if cand.is_file():
-            try:
-                return str(cand.relative_to(root))
-            except ValueError:
-                return None
+            return rel_posix(cand, root)
     return None
 
 
@@ -137,7 +127,7 @@ def build_graph(root: Optional[Path] = None, limit: int = 4000) -> Dict[str, Set
         lid = lang.lang_of(path)
         if not lid:
             continue
-        rel = str(path.relative_to(root))
+        rel = rel_posix(path, root)
         edges: Set[str] = set()
         for target in _imports_of(path, lid, root):
             resolved = None
@@ -228,8 +218,5 @@ def files_touching(root: Path, pattern: str) -> List[str]:
         dirnames[:] = [d for d in dirnames if d not in {".git", "node_modules", "__pycache__", "dist", "build", "target"}]
         for name in filenames:
             if pattern in name:
-                try:
-                    out.append(str((Path(dirpath) / name).relative_to(root)))
-                except ValueError:
-                    pass
+                out.append(rel_posix(Path(dirpath) / name, root))
     return sorted(out)

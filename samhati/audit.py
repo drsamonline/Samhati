@@ -14,6 +14,7 @@ import json
 import math
 import re
 from pathlib import Path
+from .paths import rel as rel_posix
 from typing import Dict, Iterable, List, Optional, Sequence
 
 HIGH, MEDIUM, LOW = "high", "medium", "low"
@@ -258,7 +259,7 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        rel = str(path.relative_to(root))
+        rel = rel_posix(path, root)
         flang = lang_mod.lang_of(path) or "*"
 
         if SECRET_FILES.search(rel) and not rel.endswith(".example"):
@@ -340,7 +341,7 @@ def high_entropy_strings(root: Optional[Path] = None, threshold: float = 4.2,
                 value = m.group(1)
                 if entropy(value) >= threshold:
                     out.append(Finding("secret-high-entropy", MEDIUM,
-                                       str(path.relative_to(root)), n,
+                                       rel_posix(path, root), n,
                                        "A long high-entropy literal near a credential name",
                                        "Confirm it is not a secret; if it is, move it to the environment.",
                                        _mask(value)))

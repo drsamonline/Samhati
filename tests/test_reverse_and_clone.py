@@ -48,12 +48,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 
 class TestReverse(unittest.TestCase):
-    def test_real_elf(self):
-        target = Path("/bin/ls")
-        if not target.is_file():
+    def test_a_real_binary(self):
+        """Parsed on whatever platform this is: ELF on Linux, Mach-O on macOS."""
+        import platform
+        target = Path("/bin/ls") if platform.system() != "Windows" else None
+        if target is None or not target.is_file():
             self.skipTest("no /bin/ls on this platform")
         report = reverse.suspect(target, read_strings=False, run_tools=False)
-        self.assertEqual(report["kind"], "elf")
+        expected = "macho" if platform.system() == "Darwin" else "elf"
+        self.assertEqual(report["kind"], expected)
         self.assertEqual(report["bits"], 64)
         self.assertIn(report["machine"], ("x86-64", "AArch64"))
         self.assertIn("protections", report)
@@ -62,8 +65,9 @@ class TestReverse(unittest.TestCase):
         self.assertGreater(report["entropy"], 0)
 
     def test_every_fact_has_a_source(self):
-        target = Path("/bin/ls")
-        if not target.is_file():
+        import platform
+        target = Path("/bin/ls") if platform.system() != "Windows" else None
+        if target is None or not target.is_file():
             self.skipTest("no /bin/ls")
         report = reverse.suspect(target, read_strings=False, run_tools=False)
         self.assertTrue(report["facts"])

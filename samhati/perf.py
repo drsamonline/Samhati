@@ -15,6 +15,7 @@ import statistics
 import subprocess
 import time
 from pathlib import Path
+from .paths import rel as rel_posix
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 LOW, MEDIUM, HIGH = "low", "medium", "high"
@@ -152,7 +153,7 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
-        rel = str(path.relative_to(root))
+        rel = rel_posix(path, root)
         if len(lines) > 8000:
             continue
 
