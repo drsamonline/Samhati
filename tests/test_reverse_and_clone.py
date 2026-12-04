@@ -119,6 +119,29 @@ class TestReverse(unittest.TestCase):
         self.assertEqual(report["bits"], 64)
         self.assertEqual(report["machine"], "x86-64")
 
+    def test_macho_sections_are_parsed(self):
+        """Sections are the only way to see per-section entropy on macOS."""
+        import struct
+        segname = b"__TEXT".ljust(16, b"\x00")
+
+        def sect(name, addr, size, offset):
+            return (name.ljust(16, b"\x00") + segname + struct.pack("<QQ", addr, size)
+                    + struct.pack("<I", offset) + struct.pack("<IIIIIII", 0, 0, 0, 0, 0, 0, 0))
+
+        sects = sect(b"__text", 0x1000, 64, 0x200) + sect(b"__cstring", 0x1040, 32, 0x240)
+        seg = (struct.pack("<II", 0x19, 72 + len(sects)) + segname
+               + struct.pack("<QQQQ", 0, 0x2000, 0, 0x400)
+               + struct.pack("<IIII", 7, 5, 2, 0) + sects)
+        header = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x01000007, 3, 2, 1, len(seg),
+                             0x200000, 0)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "m"
+            p.write_bytes(header + seg + b"\x00" * 64)
+            report = reverse.suspect(p, read_strings=False, run_tools=False)
+        names = [s["name"] for s in report["sections"]]
+        self.assertIn("__TEXT.__text", names)
+        self.assertIn("__TEXT.__cstring", names)
+
     def test_macho_header(self):
         data = struct.pack(">IIIIIII", 0xFEEDFACF, 0x01000007, 3, 2, 0, 0, 0x200000) + b"\x00" * 16
         with tempfile.TemporaryDirectory() as d:

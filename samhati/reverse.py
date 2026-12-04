@@ -453,7 +453,37 @@ def parse_macho(data: bytes) -> Dict[str, Any]:
         cmd, cmdsize = struct.unpack_from(endian + "II", data, off)
         if cmdsize < 8:
             break
-        if cmd in (0xC, 0x8000001F):          # LC_LOAD_DYLIB / LC_LOAD_WEAK_DYLIB
+        if cmd in (0x19, 0x1):                # LC_SEGMENT_64 / LC_SEGMENT
+            # Sections are the macOS equivalent of ELF's, and the only way to see
+            # per-section entropy — which is how a packed binary shows itself.
+            try:
+                if cmd == 0x19:
+                    segname = data[off + 8:off + 24].split(b"\x00")[0].decode("utf-8", "replace")
+                    nsects, = struct.unpack_from(endian + "I", data, off + 64)
+                    base, sect_size = off + 72, 80
+                    sect_off_field = 48
+                else:
+                    segname = data[off + 8:off + 24].split(b"\x00")[0].decode("utf-8", "replace")
+                    nsects, = struct.unpack_from(endian + "I", data, off + 48)
+                    base, sect_size = off + 56, 68
+                    sect_off_field = 40
+                for i in range(min(nsects, 64)):
+                    pos = base + i * sect_size
+                    if pos + sect_size > len(data):
+                        break
+                    name = data[pos:pos + 16].split(b"\x00")[0].decode("utf-8", "replace")
+                    if cmd == 0x19:
+                        size, fileoff = struct.unpack_from(endian + "QQ", data, pos + 40)
+                    else:
+                        size, fileoff = struct.unpack_from(endian + "II", data, pos + 36)
+                    body = b"" if fileoff == 0 else data[fileoff:fileoff + size]
+                    out["sections"].append({
+                        "name": ("%s.%s" % (segname, name)) if segname else name,
+                        "size": int(size), "entropy": entropy(body) if body else 0.0,
+                        "flags": "X" if segname in ("__TEXT",) else "R"})
+            except struct.error:
+                pass
+        elif cmd in (0xC, 0x8000001F):        # LC_LOAD_DYLIB / LC_LOAD_WEAK_DYLIB
             name_off, = struct.unpack_from(endian + "I", data, off + 8)
             nm = data[off + name_off: off + cmdsize].split(b"\x00")[0].decode("utf-8", "replace")
             if nm:
