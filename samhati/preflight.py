@@ -467,6 +467,8 @@ def apply(check: Check, gate=None, index: int = 0) -> Tuple[bool, str]:
         from .gates import EXEC
         gate.check(EXEC, "install: %s" % fix.command, {"command": fix.command})
     try:
+        # samhati:ignore py-shell-true — the command comes from our own install table,
+        # never from a model, and it passes gate.check(EXEC) immediately above.
         proc = subprocess.run(fix.command, shell=True, capture_output=True, text=True,
                               timeout=600)
     except (subprocess.TimeoutExpired, OSError) as e:
