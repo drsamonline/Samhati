@@ -276,6 +276,67 @@ Transitively depends on them (3):
 Built from the imports in the source — no LSP, no index server. It is the question every
 agent should ask before editing and almost none do.
 
+---
+
+## Reverse engineering, with the receipts
+
+A binary is not a mystery, it is a file with a header. Samhati parses **ELF, PE and Mach-O
+in pure Python**, so this works on a machine with nothing installed; `readelf`, `objdump`,
+`nm`, `rabin2`, `otool`, `file` and `binwalk` are used to corroborate when they happen to be
+present.
+
+```bash
+$ samhati re /bin/ls
+| kind | elf |
+| entropy | 5.944 bits/byte |
+
+## Protections
+- nx_enabled: True      - relro: PT_GNU_RELRO present
+- pie: True             - canary: stack_chk
+
+## Evidence
+| claim | value | source |
+|---|---|---|
+| type | DYN (shared object / PIE) | elf header |
+| machine | x86-64 | elf header |
+| links against | libselinux.so.1, libc.so.6 | dynamic section |
+```
+
+**Every claim carries its source** — the header field, the section, or the tool that produced
+it. High-entropy sections, packer fingerprints (`UPX`, `VMProtect`, `PyInstaller`, `Go build
+ID`, `rustc`) and interesting strings (URLs, paths, credentials, `BEGIN PRIVATE KEY`) are
+reported, never asserted. `samhati re ./file --save` writes the three artifacts: markdown,
+json, and a summary you can diff between two builds.
+
+Analysis only. It identifies a packer; it does not remove one. It says what a file contains,
+never that a file is safe.
+
+## Inspect a page, rebuild it, then prove you matched it
+
+craft-anything's loop — inspect the target, build your own, compare against the original,
+refine — with the comparison done deterministically instead of by eye.
+
+```bash
+samhati clone https://example.com --out reference/     # capture + DESIGN.md
+samhati fidelity https://example.com --against site/   # score the rebuild
+```
+
+```
+# Fidelity — 91.4% (close)
+| signal      | weight | score | detail                          |
+| visible text| 0.30   | 88%   | 214 vs 198 distinct words       |
+| palette     | 0.15   | 100%  | 16 vs 16 colours                |
+| type        | 0.10   | 50%   | Inter, system-ui vs Inter, Arial|
+```
+
+`DESIGN.md` is the design system as a file an agent reads before writing CSS: palette, type
+scale, radii, shadows, spacing, existing CSS variables. Nine signals are scored separately
+so you see *what* drifted, and the weakest three are named.
+
+**What it does not measure:** pixels, layout, responsive behaviour, hover states, animation.
+A 100% score means text, palette and structure match — not that the page looks identical.
+That needs a renderer, and saying so is cheaper than pretending.
+
 ## What it took from where
 
 Some of it is code, taken directly from repositories under the same licence; the rest is
@@ -323,6 +384,10 @@ samhati fix                formatters, safe text repairs, lint --fix  [--dry-run
 samhati audit              deterministic security scan  [--fail-on high] [--json]
 samhati perf               performance smells  |  --bench CMD [--save-baseline]
 samhati impact FILE...     which tests and files depend on this
+samhati re FILE            reverse-engineer a binary  [--json] [--save] [--no-tools]
+samhati tools              which RE tools are installed
+samhati clone URL          capture a page + DESIGN.md  [--out DIR]
+samhati fidelity URL       score a rebuild  --against DIR
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -392,15 +457,20 @@ Python 3.9–3.13. No runtime dependencies, no build step, no native modules.
 python3 -m unittest discover -s tests
 ```
 
-117 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+139 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
 the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
 diagnostic parsers, the security rules, the performance rules and the import graph are all
-exercised against real fixtures in six languages.
+exercised against real fixtures in six languages, a real ELF binary, synthetic PE and
+Mach-O headers, and a local HTTP server.
 
 ## Limits, stated plainly
 
 - No LSP integration yet; the repo map and the import graph are regex-based, not tree-sitter
   or an index server, so dynamic imports and `sys.path` tricks are invisible to them.
+- The fidelity score is not a screenshot diff. It compares text, palette, type and
+  structure; it does not render.
+- Reverse engineering stops at identification. No unpacking, no decryption, no protection
+  bypass — by design.
 - The security and performance rules are heuristics. They are deterministic and they quote
   the line, but they are not a penetration test and not a profiler.
 - Code mode (model writes a program that calls tools) is not implemented — Samhati uses

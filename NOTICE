@@ -58,6 +58,46 @@ so there is one copy on disk rather than a 96 MB duplicate inside this repo.
 - **ai-bridge** — https://github.com/drsamonline/ai-bridge. The no-key editor path that
   motivated a tier needing no credentials at all.
 
+## Design taken from the reverse-engineering and rebuild ecosystem
+
+- **REA** — https://github.com/morluto/rea (MIT). The shape of an RE agent: one MCP surface
+  across binaries, applications and runtime behaviour, and the rule that artifacts
+  (markdown, json, summary) are the deliverable rather than a chat message. `samhati re`
+  follows that shape.
+- **rea** — https://github.com/mytechnotalent/rea (MIT). A deterministic, offline RE engine
+  whose claim is that *every finding is verified* and reproducible. That is the rule this
+  module is held to: each row in the evidence table names its source.
+- **revula** — https://github.com/president-xd/revula (GPL-3.0). **Design only; no code was
+  read into this repository.** GPL-3.0 is not compatible with this project's licence, so
+  only the public shape of an MCP RE server informed the tool names.
+- **ghidra-mcp** — https://github.com/bethington/ghidra-mcp (Apache-2.0). Driving a heavy
+  analysis tool through MCP rather than embedding it — which is why Samhati shells out to
+  Ghidra/radare2/objdump when present instead of bundling them.
+- **spectral** — https://github.com/spectral-mcp/spectral. Capturing live traffic and
+  turning it into callable tools; the capture-then-model pattern that `clone_site` applies
+  to a page.
+- **craft-anything** — https://github.com/storytold/craft-anything (Apache-2.0). The
+  inspect → build → compare against the original → refine loop, and the clean-room framing.
+  `samhati fidelity` is that loop with the comparison made deterministic.
+- **open-lovable** — https://github.com/firecrawl/open-lovable (MIT) and
+  **ai-website-cloner-template** — https://github.com/JCodesMore/ai-website-cloner-template
+  (MIT). Capture a reference, then scaffold from it.
+- **awesome-design-md** — https://github.com/VoltAgent/awesome-design-md (MIT). The idea that
+  a design system belongs in a plain markdown file an agent reads before it writes CSS.
+  `DESIGN.md` is generated on that principle.
+- **reverse-engineering-atlas** — https://github.com/jammyfu/reverse-engineering-atlas,
+  **awesome-reverse-engineering** — https://github.com/morluto/awesome-reverse-engineering,
+  **awesome-reverse-engineer-anything** — https://github.com/AIshihzong/awesome-reverse-engineer-anything,
+  **open-reverselab** — https://github.com/ling71671/open-reverselab. Catalogues consulted
+  for the analysis surface (file formats, protections, fingerprints).
+- **OpenManus** — https://github.com/FoundationAgents/OpenManus, **OpenMausBot** —
+  https://github.com/milind-soni/OpenMausBot, **open-source-alternatives-to-manus** —
+  https://github.com/rodrigoandrigo/open-source-alternatives-to-manus,
+  **vibe-tools** — https://github.com/eastlondoner/vibe-tools,
+  **windmill** — https://github.com/windmill-labs/windmill. Read and evaluated; nothing
+  taken. Samhati's tool surface and single-process model already cover what they offer, and
+  adding a workflow server would cost the zero-dependency guarantee.
+
 ## Design taken from elsewhere
 
 - **jcode** — https://github.com/1jehuang/jcode (MIT). The `command-risk` crate's design is

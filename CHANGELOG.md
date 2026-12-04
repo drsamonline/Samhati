@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.0 — 2026-12-04
+
+Reverse engineering, and inspect-then-rebuild.
+
+### Added
+
+- **`samhati re FILE`** — ELF, PE and Mach-O parsed **in pure Python**, so it works with
+  nothing installed: identity, architecture, protections (PIE, NX, RELRO, canary, ASLR, DEP,
+  CFG), sections with per-section entropy, dynamic imports, needed libraries, interpreter,
+  packer fingerprints and filtered strings. `readelf`, `objdump`, `nm`, `rabin2`, `otool`,
+  `file` and `binwalk` corroborate when present.
+- **Every claim carries its source.** The report's evidence table names the header field,
+  section or tool behind each row.
+- **`samhati re --save`** writes markdown, json and a diffable summary into `.samhati/re/`.
+- **`samhati tools`** — which RE tools are installed, and the note that none are required.
+- **`samhati clone URL`** — captures a page into a self-contained `index.html` (CSS and JS
+  inlined, references absolutised), and extracts the design system into **`DESIGN.md`**:
+  palette, type scale, radii, shadows, spacing, CSS variables.
+- **`samhati fidelity URL --against DIR`** — nine signals scored separately (title, headings,
+  visible text, palette, type, images, links, controls, structure), with the weakest three
+  named. Deterministic, no browser.
+- **Two new skills**: `reverse-engineer` and `design-system`.
+- **Three new tools** over MCP: `re_suspect`, `clone_site`, `fidelity`.
+- **22 new tests** (139 total), including a real ELF binary, synthetic PE and Mach-O headers
+  and a local HTTP server.
+
+### Security
+
+- `clone` and `fidelity` refuse private, loopback and link-local addresses unless
+  `--allow-local` is passed, and refuse any scheme other than http(s).
+
 ## 0.3.0 — 2026-12-04
 
 Polyglot, and four engines most coding agents do not have.

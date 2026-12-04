@@ -107,6 +107,35 @@ jobs:
           assert 'src/a.c' in text and 'x40' in text, text
           print(text.splitlines()[0])"
 
+      - name: Reverse engineering works without external tools
+        run: |
+          set -e
+          python -m samhati re /bin/ls --no-tools --no-strings | tee /tmp/re.md
+          grep -q "Suspect report" /tmp/re.md
+          grep -q "## Evidence" /tmp/re.md
+          grep -q "elf" /tmp/re.md
+          python -m samhati re /bin/ls --no-tools --no-strings --json | python -c "
+          import json,sys
+          r = json.load(sys.stdin)
+          assert r['kind'] == 'elf', r['kind']
+          assert r['bits'] == 64
+          assert r['sha256']
+          assert all(f['source'] for f in r['facts']), 'a fact has no source'
+          print('evidence complete:', len(r['facts']), 'facts')"
+          python -m samhati tools
+
+      - name: Site capture refuses private addresses
+        run: |
+          python -c "
+          from samhati import webclone
+          for url in ('http://127.0.0.1:9/x', 'http://169.254.169.254/latest', 'file:///etc/passwd'):
+              try:
+                  webclone.fetch(url)
+              except ValueError as e:
+                  print('refused:', url)
+              else:
+                  raise SystemExit('NOT refused: ' + url)"
+
       - name: Catalogue is present
         run: |
           python -c "

@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import audit as audit_mod
 from . import context, diagnostics, impact as impact_mod, lang, perf as perf_mod, risk
+from . import reverse as reverse_mod, webclone
 from .gates import DESTRUCTIVE, EXEC, READ, WRITE, Denied
 from .vendor import mask_cmd
 
@@ -425,6 +426,65 @@ def _autofix(ctx: ToolContext, a: dict) -> str:
     return "\n".join(rows)
 
 
+def _re_suspect(ctx: ToolContext, a: dict) -> str:
+    """Reverse-engineer a file: identity, protections, sections, imports, evidence."""
+    target = ctx.path(a["path"])
+    if not target.is_file():
+        return "ERROR: no such file: %s" % a["path"]
+    ctx.gate.check(READ, "analyse binary %s" % ctx.rel(target))
+    report = reverse_mod.suspect(target, read_strings=bool(a.get("strings", True)),
+                                 run_tools=bool(a.get("tools", True)))
+    if a.get("save"):
+        paths = reverse_mod.save(report, ctx.root / ".samhati" / "re")
+        ctx.session.event("re", path=ctx.rel(target), report=str(paths["markdown"]))
+    else:
+        ctx.session.event("re", path=ctx.rel(target))
+    return reverse_mod.render_md(report)
+
+
+def _clone_site(ctx: ToolContext, a: dict) -> str:
+    url = a["url"]
+    ctx.gate.check(EXEC, "fetch and capture %s" % url, {"command": "curl " + url})
+    try:
+        cap = webclone.capture(url, inline=bool(a.get("inline", True)),
+                               allow_local=bool(a.get("allow_local")))
+    except (RuntimeError, ValueError) as e:
+        return "ERROR: %s" % e
+    if cap.status >= 400:
+        return "ERROR: HTTP %s from %s" % (cap.status, url)
+    out = ctx.path(a.get("out") or ".")
+    ctx.gate.check(WRITE, "write a capture of %s into %s" % (url, ctx.rel(out)))
+    result = webclone.write_site(cap, out)
+    ctx.session.writes += 3
+    ctx.session.event("clone", url=url, assets=len(cap.assets))
+    return ("captured %s (HTTP %s)\n"
+            "  %s  (%d bytes, %d inlined assets)\n"
+            "  %s  (design tokens)\n"
+            "  %s  (manifest)\n"
+            "title: %s" % (url, cap.status, ctx.rel(result["index"]),
+                           len(cap.html), len(cap.assets), ctx.rel(result["design"]),
+                           ctx.rel(result["manifest"]), cap.title or "(none)"))
+
+
+def _fidelity(ctx: ToolContext, a: dict) -> str:
+    url = a["url"]
+    against = ctx.path(a["against"])
+    index = against / "index.html" if against.is_dir() else against
+    if not index.is_file():
+        return "ERROR: no index.html at %s" % ctx.rel(index)
+    ctx.gate.check(EXEC, "fetch %s for comparison" % url, {"command": "curl " + url})
+    try:
+        cap = webclone.capture(url, inline=False, allow_local=bool(a.get("allow_local")))
+    except (RuntimeError, ValueError) as e:
+        return "ERROR: %s" % e
+    local_html = index.read_text(encoding="utf-8", errors="replace")
+    css_path = index.parent / "styles.css"
+    local_css = css_path.read_text(encoding="utf-8", errors="replace") if css_path.is_file() else ""
+    result = webclone.fidelity(cap, local_html, local_css)
+    ctx.session.event("fidelity", url=url, score=result["score"])
+    return webclone.render_fidelity(result, url, ctx.rel(index))
+
+
 def _web_fetch(ctx: ToolContext, a: dict) -> str:
     url = a["url"]
     if not url.startswith(("http://", "https://")):
@@ -491,6 +551,19 @@ def default_tools(include_web: bool = True) -> List[Tool]:
              _obj({"limit": I, "min_severity": S}), READ, _perf_scan),
         Tool("impact", "Before editing: which tests and which files transitively depend on these files.",
              _obj({"files": {"type": "array", "items": S}, "depth": I}, ["files"]), READ, _impact),
+        Tool("re_suspect", "Reverse-engineer a file: format, architecture, protections, sections, "
+             "imports, fingerprints and strings — each claim with its source. Parses ELF, PE and "
+             "Mach-O in pure Python; uses readelf/objdump/rabin2 when installed.",
+             _obj({"path": S, "strings": {"type": "boolean"}, "tools": {"type": "boolean"},
+                   "save": {"type": "boolean"}}, ["path"]), READ, _re_suspect),
+        Tool("clone_site", "Capture a web page into a self-contained local copy and extract its "
+             "design tokens into DESIGN.md. Use before rebuilding a UI.",
+             _obj({"url": S, "out": S, "inline": {"type": "boolean"},
+                   "allow_local": {"type": "boolean"}}, ["url"]), WRITE, _clone_site),
+        Tool("fidelity", "Score a local rebuild against the live original: title, headings, text, "
+             "palette, type, counts, structure. Deterministic, no browser.",
+             _obj({"url": S, "against": S, "allow_local": {"type": "boolean"}}, ["url", "against"]),
+             EXEC, _fidelity),
         Tool("autofix", "Run the project's formatters, safe text repairs (trailing whitespace, "
              "final newline, line endings) and lint --fix. Every changed file is undoable.",
              _obj({"dry_run": {"type": "boolean"}}), WRITE, _autofix),

@@ -19,6 +19,8 @@ samhati/
   audit.py      deterministic security rules
   perf.py       loop-aware performance smells + the benchmark harness
   impact.py     import graph, dependents, affected tests
+  reverse.py    ELF/PE/Mach-O parsing, entropy, strings, evidence table
+  webclone.py   page capture, DESIGN.md tokens, fidelity scoring
   config.py     provider discovery, config merge, the zero-setup scan
   providers.py  one chat() interface; OpenAI-compatible, Anthropic, Gemini, mock
   risk.py       deterministic blast-radius classifier (the safety floor)
@@ -63,6 +65,7 @@ python3 -m samhati doctor                  # must not crash with no keys set
 python3 -m samhati risk "rm -rf ~"         # must print catastrophic
 python3 -m samhati audit --min-severity high   # must be clean in samhati/
 python3 -m samhati perf --min-severity high    # must be clean in samhati/
+python3 -m samhati re /bin/ls | head -20        # must not crash, and must cite sources
 ```
 
 A change is not done until all three pass. `status=done` requires proof — that rule is
@@ -75,3 +78,6 @@ enforced in `agent.py` and applies to humans too.
 - A path that is not resolved through `ToolContext.path()`.
 - A `print()` of a secret, a key, or a whole environment.
 - Auto-approving `destructive`, in any mode, for any reason.
+- A reverse-engineering feature that unpacks, decrypts or bypasses protection.
+- A claim about a binary with no source column, or a fidelity score presented as a
+  screenshot diff.

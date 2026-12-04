@@ -430,6 +430,82 @@ def cmd_perf(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_re(args: argparse.Namespace) -> int:
+    from . import reverse as reverse_mod
+    path = Path(args.path)
+    if not path.is_file():
+        print("no such file: %s" % args.path, file=sys.stderr)
+        return 2
+    report = reverse_mod.suspect(path, read_strings=not args.no_strings,
+                                 run_tools=not args.no_tools)
+    if args.json:
+        print(reverse_mod.to_json(report))
+        return 0
+    print(reverse_mod.render_md(report))
+    if args.save:
+        paths = reverse_mod.save(report, Path.cwd() / ".samhati" / "re")
+        print("\nsaved: %s\n       %s" % (paths["markdown"], paths["json"]))
+    return 0
+
+
+def cmd_tools(args: argparse.Namespace) -> int:
+    from . import reverse as reverse_mod
+    avail = reverse_mod.available_tools()
+    found = {k: v for k, v in avail.items() if v}
+    missing = [k for k, v in avail.items() if not v]
+    print("available (%d):" % len(found))
+    for k, v in sorted(found.items()):
+        print("  %-14s %s" % (k, v))
+    if missing:
+        print("\nnot installed (%d): %s" % (len(missing), ", ".join(missing)))
+    print("\nSamhati parses ELF, PE and Mach-O itself, so re_suspect works without any of these.")
+    return 0
+
+
+def cmd_clone(args: argparse.Namespace) -> int:
+    from . import webclone
+    try:
+        cap = webclone.capture(args.url, inline=not args.no_inline, allow_local=args.allow_local)
+    except (RuntimeError, ValueError) as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    if cap.status >= 400:
+        print("HTTP %s from %s" % (cap.status, args.url), file=sys.stderr)
+        return 1
+    out = Path(args.out)
+    result = webclone.write_site(cap, out)
+    print("captured %s (HTTP %s)" % (args.url, cap.status))
+    print("  %-28s %d bytes, %d inlined assets" % (result["index"], len(cap.html), len(cap.assets)))
+    print("  %-28s %d colours, %d font families" % (
+        result["design"], result["tokens"]["counts"]["colors"],
+        result["tokens"]["counts"]["font_families"]))
+    print("  %s" % result["manifest"])
+    if cap.errors:
+        print("\n%d asset(s) could not be fetched:" % len(cap.errors))
+        for e in cap.errors[:5]:
+            print("  " + e)
+    return 0
+
+
+def cmd_fidelity(args: argparse.Namespace) -> int:
+    from . import webclone
+    against = Path(args.against)
+    index = against / "index.html" if against.is_dir() else against
+    if not index.is_file():
+        print("no index.html at %s" % against, file=sys.stderr)
+        return 2
+    try:
+        cap = webclone.capture(args.url, inline=False, allow_local=args.allow_local)
+    except (RuntimeError, ValueError) as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    css = index.parent / "styles.css"
+    result = webclone.fidelity(cap, index.read_text(encoding="utf-8", errors="replace"),
+                               css.read_text(encoding="utf-8", errors="replace") if css.is_file() else "")
+    print(webclone.render_fidelity(result, args.url, str(index)))
+    return 0 if result["verdict"] == "close" else 1
+
+
 def cmd_impact(args: argparse.Namespace) -> int:
     from . import impact as impact_mod
     print(impact_mod.plan(Path.cwd(), args.files, depth=args.depth))
@@ -568,6 +644,29 @@ def build_parser() -> argparse.ArgumentParser:
     pf.add_argument("--min-severity", default="low", choices=["low", "medium", "high"])
     pf.add_argument("--json", action="store_true")
     pf.set_defaults(func=cmd_perf)
+
+    re_p = sub.add_parser("re", help="reverse-engineer a binary: identity, protections, imports")
+    re_p.add_argument("path")
+    re_p.add_argument("--json", action="store_true")
+    re_p.add_argument("--save", action="store_true", help="write markdown + json into .samhati/re/")
+    re_p.add_argument("--no-strings", action="store_true")
+    re_p.add_argument("--no-tools", action="store_true", help="pure-Python parsing only")
+    re_p.set_defaults(func=cmd_re)
+
+    sub.add_parser("tools", help="which reverse-engineering tools are installed").set_defaults(func=cmd_tools)
+
+    cl = sub.add_parser("clone", help="capture a page and extract its design tokens")
+    cl.add_argument("url")
+    cl.add_argument("--out", default="captured")
+    cl.add_argument("--no-inline", action="store_true")
+    cl.add_argument("--allow-local", action="store_true")
+    cl.set_defaults(func=cmd_clone)
+
+    fi = sub.add_parser("fidelity", help="score a rebuild against the live original")
+    fi.add_argument("url")
+    fi.add_argument("--against", required=True, help="directory containing index.html")
+    fi.add_argument("--allow-local", action="store_true")
+    fi.set_defaults(func=cmd_fidelity)
 
     im = sub.add_parser("impact", help="what depends on these files, and which tests catch it")
     im.add_argument("files", nargs="+")
