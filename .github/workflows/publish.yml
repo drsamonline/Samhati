@@ -91,11 +91,31 @@ jobs:
         run: |
           if [ -n "${{ secrets.PYPI_TOKEN }}" ]; then
             echo "has_token=true" >> "$GITHUB_OUTPUT"
-            echo "Using the PYPI_TOKEN secret."
+            mode="token"
+            echo "A PYPI_TOKEN secret exists: the upload uses it."
           else
             echo "has_token=false" >> "$GITHUB_OUTPUT"
-            echo "No PYPI_TOKEN secret: falling back to Trusted Publishing (OIDC)."
-            echo "That needs a publisher configured at https://pypi.org/manage/project/samhati/settings/publishing/"
+            mode="trusted-publishing"
+            echo "No PYPI_TOKEN secret: an upload would use Trusted Publishing (OIDC),"
+            echo "which needs a publisher configured for this repository."
+          fi
+          {
+            echo "### Build and verification"
+            echo ""
+            echo "The sdist and wheel were built, twine-checked, installed into a clean"
+            echo "venv and exercised. The artifact is attached to this run."
+            echo ""
+            echo "Publishing mode: \`$mode\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publishing credentials present?
+        run: |
+          # A tag with no credentials is a verified build, not a broken release.
+          # Say so plainly instead of letting twine fail with a traceback.
+          if [ "${{ needs.build.outputs.has_token }}" = "true" ]; then
+            echo "token present: the tag path will publish."
+          else
+            echo "::warning title=Not published::This build is verified but was not           published, because no PYPI_TOKEN secret exists and Trusted Publishing cannot be           detected from inside the workflow. Add the secret, or run this workflow manually           with target=pypi to publish via Trusted Publishing."
           fi
 
   testpypi:
@@ -129,8 +149,11 @@ jobs:
   pypi:
     name: publish to PyPI
     needs: build
+    # A tag publishes only when a token exists — that is knowable, so it is deterministic.
+    # Trusted Publishing cannot be detected from inside the workflow, so it stays an
+    # explicit choice made through "Run workflow", never a guess made on your behalf.
     if: |
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.has_token == 'true') ||
       (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi' && !inputs.dry_run)
     runs-on: ubuntu-22.04
     environment: pypi
@@ -141,6 +164,18 @@ jobs:
         with:
           name: dist
           path: dist/
+      - name: Credentials check
+        run: |
+          if [ "${{ needs.build.outputs.has_token }}" = "true" ]; then
+            echo "using PYPI_TOKEN"
+          elif [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then
+            echo "no token; Trusted Publishing will be used"
+          else
+            echo "::error title=No publishing credentials::Neither a PYPI_TOKEN secret nor           an OIDC token is available. Add the secret, or give this job \
+          'permissions: id-token: write' and configure a Trusted Publisher at \
+          https://pypi.org/manage/account/publishing/"
+            exit 1
+          fi
       - name: Upload with a token
         if: needs.build.outputs.has_token == 'true'
         env:
