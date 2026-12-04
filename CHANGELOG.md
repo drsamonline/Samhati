@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.0.0 — 2026-12-04
+
+Cross-platform, and a README a stranger can follow.
+
+### Added
+
+- **Windows and macOS CI.** Both run the full suite, `doctor`, and the evals on every push.
+- **A platform-aware interpreter.** The language registry stores `python3`; on Windows it
+  is rewritten to the running interpreter in one place rather than doubling every entry.
+- **`samhati/paths.py`** — the only place a path becomes a string, always POSIX, so a
+  report reads the same on either platform.
+- **A terminal card** (`assets/readme/card.svg`) generated from real output by
+  `scripts/render_card.py`. It cannot drift into a lie about what the tool does.
+- A thirty-second table at the top of the README: fourteen things you can do, and the two
+  that need a model.
+
+### Fixed
+
+Four bugs the new CI found within minutes, none of which Linux could have found:
+
+- **Path separators.** `relative_to()` returned `app\core.py` on Windows, so the import
+  graph, the audit report and the repo map keyed on backslashes and every lookup missed.
+- **Universal Mach-O was never parsed.** `macho-fat` was absent from the parser dispatch
+  map, so every macOS binary was reported as an unrecognised format.
+- **A fat binary dropped its sections.** The slice parsed them, the parent did not copy them,
+  so a real `/bin/ls` still had an empty section table.
+- **Mach-O had no sections at all.** `LC_SEGMENT_64` was not parsed, and per-section entropy
+  is the one view that shows a packed binary.
+
 ## 0.9.0 — 2026-12-04
 
 An eval harness, and proof that it can fail.

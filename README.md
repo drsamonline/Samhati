@@ -1,5 +1,18 @@
 # Samhati
 
+<!-- badges -->
+[![CI](https://github.com/drsamonline/Samhati/actions/workflows/ci.yml/badge.svg)](https://github.com/drsamonline/Samhati/actions/workflows/ci.yml)
+[![evals](https://img.shields.io/badge/evals-8%2F8-brightgreen)](#evals-what-is-measured-and-what-is-not)
+[![tests](https://img.shields.io/badge/tests-227-brightgreen)](#tests)
+[![dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)](#install)
+[![python](https://img.shields.io/badge/python-3.9%20to%203.13-blue)](#install)
+[![platform](https://img.shields.io/badge/linux%20%C2%B7%20macos%20%C2%B7%20windows-lightgrey)](#install)
+[![licence](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
+
+<p align="center">
+  <img src="assets/readme/card.svg" alt="A Samhati session: doctor naming what is missing, evals passing, a binary identified with its protections" width="100%">
+</p>
+
 **A coding agent whose model is optional, swappable, and never trusted with execution.**
 
 Zero dependencies. One Python package. Runs on a bare Python 3.9+, with no key, no
@@ -7,9 +20,30 @@ account, no telemetry and no network unless you ask for one.
 
 ```bash
 git clone https://github.com/drsamonline/Samhati && cd Samhati
-./bin/samhati doctor          # what can actually answer, right now
-./bin/samhati run "add a --dry-run flag to the CLI and prove it works"
+./bin/samhati doctor          # what is installed, what is missing, how to fix it
+./bin/samhati run "add a --dry-run flag and prove it works"
 ```
+
+## Thirty seconds
+
+| You want | Command | Needs a key |
+|---|---|---|
+| Know what this machine is missing | `samhati doctor` | no |
+| Fix it, one prompt at a time | `samhati doctor --fix` | no |
+| Change code and prove it | `samhati run "..."` | yes |
+| The errors, not the wall of log | `samhati diagnose` | no |
+| A security pass | `samhati audit --fail-on high` | no |
+| A performance pass | `samhati perf` | no |
+| What a change touches | `samhati impact file.py` | no |
+| Identify a binary | `samhati re ./file` | no |
+| Rebuild a page and score it | `samhati clone URL` · `samhati fidelity` | no |
+| What it cost, where it stopped | `samhati sessions` · `samhati resume` | no |
+| Prove the harness still works | `samhati eval` | no |
+| Something broke | `samhati support` | no |
+| Use it from Cline / Cursor | `samhati mcp` | yes |
+| Use it as a provider | `samhati serve` | yes |
+
+Only two of those fourteen need a model. That is the design.
 
 Samhati is a *merge*, not a fork: the safety model of pico, the routing discipline of
 sui, the deterministic tier of KILN, the risk classifier design of jcode, the edit
@@ -656,7 +690,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.9.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.0.0-py3-none-any.whl
 
 # or from source
 pip install --user .
