@@ -46,7 +46,7 @@ jobs:
           tempfile termios textwrap threading time timeit tkinter token tokenize trace traceback tracemalloc
           tty turtle turtledemo types typing unicodedata unittest urllib uu uuid venv warnings wave weakref
           webbrowser winreg winsound wsgiref xdrlib xml xmlrpc zipapp zipfile zipimport zlib zoneinfo'''.split())
-          allowed = (std or stdlib39) | {'samhati'}
+          allowed = (std or stdlib39) | {'samhati', '__future__'}
           bad = []
           for p in pathlib.Path('samhati').rglob('*.py'):
               for n in ast.walk(ast.parse(p.read_text())):
