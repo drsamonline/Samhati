@@ -525,7 +525,10 @@ def suspect(path: Path, read_strings: bool = True, run_tools: bool = True) -> Di
         report["warnings"].append("whole-file entropy %.2f is high: packed, encrypted or compressed"
                                   % report["entropy"])
 
-    parser = {"elf": parse_elf, "pe": parse_pe, "macho": parse_macho}.get(report["kind"])
+    # "macho-fat" was missing here, so a universal binary was reported as an
+    # unrecognised format and never parsed at all.
+    parser = {"elf": parse_elf, "pe": parse_pe,
+              "macho": parse_macho, "macho-fat": parse_macho}.get(report["kind"])
     if parser:
         parsed = parser(data)
         report.update({k: v for k, v in parsed.items() if k != "facts"})

@@ -102,6 +102,23 @@ class TestReverse(unittest.TestCase):
         self.assertTrue(report["protections"]["aslr"])
         self.assertTrue(report["protections"]["dep"])
 
+    def test_universal_macho_is_parsed_not_ignored(self):
+        """Regression: 'macho-fat' was absent from the parser dispatch, so a universal
+        binary was reported as an unrecognised format and never parsed."""
+        import struct
+        thin = struct.pack(">IIIIII", 0xFEEDFACF, 0x01000007, 3, 2, 0, 0x200000) + b"\x00" * 16
+        fat = struct.pack(">II", 0xCAFEBABE, 1) + struct.pack(
+            ">IIIII", 0x01000007, 3, 4096, len(thin), 12)
+        fat = fat.ljust(4096, b"\x00") + thin
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "universal"
+            p.write_bytes(fat)
+            report = reverse.suspect(p, read_strings=False, run_tools=False)
+        self.assertEqual(report["kind"], "macho-fat")
+        self.assertEqual(report["slices"], 1)
+        self.assertEqual(report["bits"], 64)
+        self.assertEqual(report["machine"], "x86-64")
+
     def test_macho_header(self):
         data = struct.pack(">IIIIIII", 0xFEEDFACF, 0x01000007, 3, 2, 0, 0, 0x200000) + b"\x00" * 16
         with tempfile.TemporaryDirectory() as d:
