@@ -269,13 +269,20 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
 
         raw_lines = text.splitlines()
         code_lines = blank_strings(text, flang).splitlines()
+        # A marker suppresses the next *code* line, however many comment lines sit
+        # between: `# samhati:ignore rule — reason` is often two lines of explanation.
         ignored: Dict[int, set] = {}
+        pending: Optional[set] = None
         for idx, raw in enumerate(raw_lines, 1):
             m = IGNORE.search(raw)
             if m:
                 names = {x.strip() for x in (m.group(1) or "").replace(" ", ",").split(",") if x.strip()}
-                for target in (idx, idx + 1):
-                    ignored.setdefault(target, set()).update(names or {"*"})
+                pending = names or {"*"}
+                continue
+            stripped = raw.strip()
+            if pending is not None and stripped and not stripped.startswith(("#", "//", "*", "/*")):
+                ignored.setdefault(idx, set()).update(pending)
+                pending = None
 
         is_doc = path.suffix.lower() in (".md", ".mdx", ".rst", ".txt")
         for rule_id, severity, rule_langs, rx, message, fix in RULES:

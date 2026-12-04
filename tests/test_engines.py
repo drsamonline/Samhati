@@ -224,6 +224,22 @@ class TestSecurity(unittest.TestCase):
             self.assertEqual(audit.scan(root), [])
             self.assertFalse(audit.gate([], "high"))
 
+    def test_suppression_survives_a_multi_line_reason(self):
+        """`# samhati:ignore` must cover the next code line even with comment lines between."""
+        found = self.rules({"a.py": "# samhati:ignore py-eval — the input is a literal\n"
+                                    "# explained over two lines\n"
+                                    "eval('1+1')\n"
+                                    "eval(user)\n"})
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.py", "# samhati:ignore py-eval — the input is a literal\n"
+                                "# explained over two lines\n"
+                                "eval('1+1')\n"
+                                "eval(user)\n")
+            hits = [f for f in audit.scan(root) if f.rule == "py-eval"]
+        self.assertEqual(len(hits), 1, "only the unsuppressed line should be reported")
+        self.assertEqual(hits[0].line, 4)
+
     def test_gate_fails_on_high(self):
         findings = self.scan({"a.py": "eval(x)\n"})
         self.assertTrue(audit.gate(findings, "high"))
