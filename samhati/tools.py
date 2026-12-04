@@ -606,6 +606,12 @@ class Registry:
     def __init__(self, tools: Optional[List[Tool]] = None):
         self.tools = {t.name: t for t in (tools or default_tools())}
 
+    def add(self, tool: "Tool") -> None:
+        """Register one more tool. Used by plugins; refuses to shadow a built-in."""
+        if tool.name in self.tools:
+            raise ValueError("a tool named %r already exists" % tool.name)
+        self.tools[tool.name] = tool
+
     def schemas(self) -> List[dict]:
         return [t.schema() for t in self.tools.values()]
 

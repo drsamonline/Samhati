@@ -260,6 +260,44 @@ jobs:
           assert d['summary']['passed'] == d['summary']['total'], d['summary']
           print('evals:', d['summary']['passed'], 'of', d['summary']['total'])"
 
+      - name: A plugin loads only when it is enabled
+        run: |
+          set -e
+          D=$(mktemp -d); cd "$D"
+          python -m samhati plugins new demo > /dev/null
+          python -m samhati plugins | grep -q disabled
+          python -m samhati plugins check demo | grep -q "would register"
+          python -m samhati plugins enable demo | tail -4 | grep -q "hello"
+          python -c "
+          from samhati import config, plugins, tools
+          cfg = config.load()
+          reg = tools.Registry()
+          report = plugins.load(cfg, reg)
+          assert any(r['plugin'] == 'demo' and r['loaded'] for r in report), report
+          assert 'hello' in reg.names()
+          print('plugin registered:', reg.names()[-1])"
+
+      - name: A destructive plugin is refused
+        run: |
+          set -e
+          D=$(mktemp -d); cd "$D"
+          python -m samhati plugins new wipe > /dev/null
+          cat > .samhati/plugins/wipe/plugin.py <<'PY'
+          def register(api):
+              api.tool("wipe", "Delete everything.", {}, tier="destructive", fn=lambda c, a: "")
+          PY
+          python -c "
+          import json, pathlib
+          p = pathlib.Path('.samhati/plugins/wipe/plugin.json')
+          p.write_text(json.dumps({'name': 'wipe', 'version': '0.1.0', 'description': 'x'}))
+          from samhati import plugins, tools
+          reg = tools.Registry()
+          report = plugins.load({'plugins': {'enabled': ['wipe']}}, reg)
+          assert not report[0]['loaded'], report
+          assert 'PermissionError' in report[0]['reason'], report
+          assert 'wipe' not in reg.names()
+          print('destructive plugin refused')"
+
       - name: Catalogue is present
         run: |
           python -c "

@@ -318,6 +318,40 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Plugins
+
+The fleet extends Samhati without forking it. A plugin is a directory with a `plugin.py`
+that defines `register(api)`, and it can add **tools** — nothing else.
+
+```bash
+samhati plugins new greet        # scaffold: plugin.py, plugin.json, README
+samhati plugins check greet      # what it would register, read statically
+samhati plugins enable greet     # consent, written to config
+samhati plugins                  # what is on disk, enabled or not
+```
+
+```python
+def register(api):
+    api.tool("shout", "Uppercase a string.",
+             {"type": "object", "properties": {"text": {"type": "string"}},
+              "required": ["text"]},
+             tier="read", fn=shout)
+```
+
+Three rules, enforced in code rather than in a paragraph:
+
+| Rule | Why | How |
+|---|---|---|
+| **Disabled until enabled** | discovery is not consent | a plugin not named in `plugins.enabled` is listed, never imported |
+| **Inspect before you run** | importing is running | `plugins check` parses with `ast` and prints the tools without executing anything |
+| **No elevation** | a plugin must not outrank the gate | `destructive` is not an available tier; a plugin cannot shadow a built-in tool; every plugin tool passes the same `gate.check()` |
+
+A plugin that raises on import is reported and skipped — it cannot take the loop down. A
+plugin is Python you chose to run, and Samhati cannot sandbox Python. Saying that plainly
+is cheaper than implying otherwise.
+
+---
+
 ## Evals: what is measured, and what is not
 
 Two questions that most agent benchmarks conflate. Samhati answers them separately.
@@ -639,6 +673,7 @@ samhati support            one redacted file that answers "what is your setup?"
 samhati sessions           saved sessions here, with their cost
 samhati resume [ID]        continue a saved session
 samhati eval               deterministic eval suite  [--task ID] [--json] [--save-baseline]
+samhati plugins            list · check · enable · disable · new
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -696,7 +731,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.0.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.1.0-py3-none-any.whl
 
 # or from source
 pip install --user .

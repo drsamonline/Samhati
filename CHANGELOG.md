@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.1.0 — 2026-12-04
+
+Plugins: the fleet extends the agent without forking it.
+
+### Added
+
+- **A plugin API.** A directory with `plugin.py` defining `register(api)`, which can add
+  tools via `api.tool(name, description, parameters, tier, fn)`.
+- **`samhati plugins`** — list · check · enable · disable · new.
+- **Static inspection.** `plugins check` parses the plugin with `ast` and prints the tools
+  it would register, without importing it, because importing is running.
+- **Scaffolding.** `plugins new <name>` writes a plugin that loads and registers without
+  edits.
+
+### Trust, enforced in code
+
+- A plugin is **disabled until its name is in `plugins.enabled`**. Discovery is not consent.
+- **`destructive` is not an available tier** for a plugin; `api.tool` raises.
+- A plugin **cannot shadow a built-in tool**.
+- Every plugin tool passes the same `gate.check()` as a built-in one.
+- A plugin that raises on import is reported and skipped — it cannot take the loop down.
+
+### Fixed
+
+- Plugin discovery resolved `Path.cwd()` at import time, so a process that changed
+  directory — an MCP server, a test — would not find the project's plugins.
+
 ## 1.0.0 — 2026-12-04
 
 Cross-platform, and a README a stranger can follow.

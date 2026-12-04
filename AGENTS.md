@@ -21,6 +21,8 @@ samhati/
   impact.py     import graph, dependents, affected tests
   reverse.py    ELF/PE/Mach-O parsing, entropy, strings, evidence table
   webclone.py   page capture, DESIGN.md tokens, fidelity scoring
+  plugins.py    the plugin API: discovery, consent, static inspection
+  paths.py      the only place a path becomes a string (always POSIX)
   preflight.py  environment checks and install commands
   problems.py   the per-run problem registry and the crash block
   config.py     provider discovery, config merge, the zero-setup scan
@@ -81,6 +83,8 @@ enforced in `agent.py` and applies to humans too.
 - A path that is not resolved through `ToolContext.path()`.
 - A `print()` of a secret, a key, or a whole environment.
 - Auto-approving `destructive`, in any mode, for any reason.
+- A plugin that can register a `destructive` tool, shadow a built-in, or load without
+  being named in `plugins.enabled`.
 - A reverse-engineering feature that unpacks, decrypts or bypasses protection.
 - A `try/except` that swallows an error without recording it in `problems`.
 - A skipped check reported as a pass.

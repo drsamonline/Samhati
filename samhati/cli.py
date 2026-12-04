@@ -570,6 +570,50 @@ def _cost_line(summary: Dict[str, Any]) -> str:
     return "%s  %s" % (tokens, money)
 
 
+def cmd_plugins(args: argparse.Namespace) -> int:
+    from . import plugins as plugins_mod
+    cfg = config_mod.load()
+    action = args.action or "list"
+    if action == "new":
+        if not args.name:
+            print("usage: samhati plugins new <name>", file=sys.stderr)
+            return 2
+        try:
+            path = plugins_mod.scaffold(args.name)
+        except FileExistsError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+        print("created %s" % path)
+        print("  plugin.py   the register(api) entry point")
+        print("  plugin.json the manifest")
+        print("\nEdit it, then: samhati plugins check %s" % args.name)
+        return 0
+    if action == "check":
+        if not args.name:
+            print("usage: samhati plugins check <name>", file=sys.stderr)
+            return 2
+        ok, rows = plugins_mod.check_lines(args.name)
+        print("\n".join(rows))
+        return 0 if ok else 1
+    if action in ("enable", "disable"):
+        if not args.name:
+            print("usage: samhati plugins %s <name>" % action, file=sys.stderr)
+            return 2
+        try:
+            path = plugins_mod.set_enabled(args.name, action == "enable", cfg)
+        except KeyError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+        print("%sd %s (config: %s)" % (action, args.name, path))
+        if action == "enable":
+            ok, rows = plugins_mod.check_lines(args.name)
+            print()
+            print("\n".join(rows))
+        return 0
+    print("\n".join(plugins_mod.report_lines(cfg)))
+    return 0
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     from . import evals
     if args.live:
@@ -842,6 +886,12 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--allow-local", action="store_true")
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
+
+    pl = sub.add_parser("plugins", help="list, inspect, enable or scaffold plugins")
+    pl.add_argument("action", nargs="?", default="list",
+                    choices=["list", "check", "enable", "disable", "new"])
+    pl.add_argument("name", nargs="?")
+    pl.set_defaults(func=cmd_plugins)
 
     ev = sub.add_parser("eval", help="run the deterministic eval suite")
     ev.add_argument("--task", action="append", default=None, help="one task id, repeatable")

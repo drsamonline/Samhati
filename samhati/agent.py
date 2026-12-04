@@ -76,6 +76,10 @@ class Agent:
         self.index = context.RepoIndex(self.root)
         self.registry = registry or tools_mod.Registry(tools_mod.default_tools(include_web))
         self.catalogue = skills_mod.Catalogue()
+        self.plugins: List[dict] = []
+        if (self.cfg.get("plugins") or {}).get("enabled"):
+            from . import plugins as plugins_mod
+            self.plugins = plugins_mod.load(self.cfg, self.registry)
         self.ctx = tools_mod.ToolContext(
             root=self.root, gate=self.gate, undo=self.undo, session=self.session,
             index=self.index, skills=self.skills, catalogue=self.catalogue)
