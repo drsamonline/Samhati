@@ -156,6 +156,32 @@ class TestContext(unittest.TestCase):
         self.assertEqual(out[-1]["content"], "last")
 
 
+class TestPackaging(unittest.TestCase):
+    """The wheel dropped samhati/vendor once. These tests are the guard."""
+
+    def test_subpackages_import(self):
+        import samhati.vendor
+        from samhati.vendor import RotatingLedger, mask_cmd, mask_record, utf8_console
+        self.assertTrue(callable(mask_cmd))
+        self.assertTrue(callable(mask_record))
+        self.assertTrue(callable(utf8_console))
+        self.assertTrue(RotatingLedger)
+
+    def test_package_discovery_is_automatic(self):
+        import pathlib
+        pyproject = pathlib.Path(__file__).resolve().parent.parent / "pyproject.toml"
+        text = pyproject.read_text()
+        self.assertIn("[tool.setuptools.packages.find]", text,
+                      "a hand-written package list silently drops subpackages")
+        self.assertIn('include = ["samhati*"]', text)
+
+    def test_shipped_skills_are_inside_the_package(self):
+        import pathlib
+        data = pathlib.Path(__file__).resolve().parent.parent / "samhati" / "data"
+        for name in ("samhati", "reverse-engineer", "design-system"):
+            self.assertTrue((data / "skills" / name / "SKILL.md").is_file(), name)
+
+
 class TestSkills(unittest.TestCase):
     def test_frontmatter_and_load(self):
         with tempfile.TemporaryDirectory() as d:

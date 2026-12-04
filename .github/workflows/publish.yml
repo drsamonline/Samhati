@@ -1,0 +1,154 @@
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to publish"
+        type: choice
+        options: [testpypi, pypi]
+        default: testpypi
+      dry_run:
+        description: "Build and verify only, do not upload"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build and verify the artifact
+    runs-on: ubuntu-22.04
+    outputs:
+      has_token: ${{ steps.mode.outputs.has_token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Version is consistent
+        run: |
+          python - <<'PY'
+          import re, pathlib, sys
+          init = re.search(r'__version__\s*=\s*"([^"]+)"',
+                           pathlib.Path("samhati/__init__.py").read_text()).group(1)
+          pyproject = re.search(r'^version\s*=\s*"([^"]+)"',
+                                pathlib.Path("pyproject.toml").read_text(), re.M).group(1)
+          tag = ""
+          ref = __import__("os").environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              tag = ref[len("refs/tags/v"):]
+          print("init:", init, "| pyproject:", pyproject, "| tag:", tag or "(none)")
+          if init != pyproject:
+              sys.exit("version mismatch: samhati/__init__.py vs pyproject.toml")
+          if tag and tag != init:
+              sys.exit("tag v%s does not match version %s" % (tag, init))
+          PY
+
+      - name: Tests
+        run: |
+          python -m pip install --quiet pytest
+          python -m unittest discover -s tests
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --quiet build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: The wheel actually works
+        run: |
+          set -e
+          python -m venv /tmp/fresh
+          /tmp/fresh/bin/pip install --quiet --no-index --find-links dist samhati
+          /tmp/fresh/bin/samhati --version
+          /tmp/fresh/bin/samhati doctor --json --no-probe > /tmp/d.json
+          /tmp/fresh/bin/python - <<'PY'
+          import json, samhati
+          from samhati.skills import Catalogue, SkillLibrary
+          checks = json.load(open("/tmp/d.json"))
+          assert any(c["id"] == "python" for c in checks), "doctor is broken in the wheel"
+          cat = Catalogue()
+          assert cat.count > 1000, "the catalogue index is missing from the wheel"
+          names = {s.name for s in SkillLibrary(SkillLibrary.default_dirs()).skills.values()}
+          for expected in ("samhati", "reverse-engineer", "design-system"):
+              assert expected in names, "skill %r is missing from the wheel" % expected
+          print("wheel ok: samhati", samhati.__version__, "|", cat.count, "skills indexed |",
+                len(names), "skill files shipped")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Which publishing mode
+        id: mode
+        run: |
+          if [ -n "${{ secrets.PYPI_TOKEN }}" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+            echo "Using the PYPI_TOKEN secret."
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+            echo "No PYPI_TOKEN secret: falling back to Trusted Publishing (OIDC)."
+            echo "That needs a publisher configured at https://pypi.org/manage/project/samhati/settings/publishing/"
+          fi
+
+  testpypi:
+    name: publish to TestPyPI
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi' && !inputs.dry_run
+    runs-on: ubuntu-22.04
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Upload with a token
+        if: needs.build.outputs.has_token == 'true'
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.TESTPYPI_TOKEN }}
+          TWINE_REPOSITORY_URL: https://test.pypi.org/legacy/
+        run: |
+          python -m pip install --quiet twine
+          python -m twine upload --skip-existing dist/*
+      - name: Upload with Trusted Publishing
+        if: needs.build.outputs.has_token != 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    name: publish to PyPI
+    needs: build
+    if: |
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi' && !inputs.dry_run)
+    runs-on: ubuntu-22.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Upload with a token
+        if: needs.build.outputs.has_token == 'true'
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
+        run: |
+          python -m pip install --quiet twine
+          python -m twine upload --skip-existing dist/*
+      - name: Upload with Trusted Publishing
+        if: needs.build.outputs.has_token != 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1

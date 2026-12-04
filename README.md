@@ -503,7 +503,7 @@ samhati skills show samhati      # the skill this repo ships
 a 96 MB duplicate in this repository.
 
 Discovery order: `$SAMHATI_SKILLS`, `./.samhati/skills`, `./skills`, `~/.samhati/skills`,
-plus `skills_dirs` in config. Point it at your `drsamonline/skills` checkout and all of
+the three skills that ship inside the package, plus `skills_dirs` in config. Point it at your `drsamonline/skills` checkout and all of
 them are available at once.
 
 ## The evidence log

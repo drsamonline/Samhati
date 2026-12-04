@@ -10,6 +10,39 @@ permissions:
   contents: read
 
 jobs:
+  wheel:
+    name: wheel installs and runs
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          python -m pip install --quiet build twine
+          python -m build
+          python -m twine check dist/*
+      - name: Install into a clean venv and use it
+        run: |
+          set -e
+          python -m venv /tmp/fresh
+          /tmp/fresh/bin/pip install --quiet --no-index --find-links dist samhati
+          /tmp/fresh/bin/samhati --version
+          /tmp/fresh/bin/samhati doctor --json --no-probe > /tmp/d.json
+          /tmp/fresh/bin/samhati re /bin/ls --no-tools --no-strings | head -3
+          /tmp/fresh/bin/python - <<'PY'
+          import json, samhati, samhati.vendor  # subpackage must be present
+          from samhati.skills import Catalogue, SkillLibrary
+          checks = json.load(open("/tmp/d.json"))
+          assert any(c["id"] == "python" for c in checks)
+          assert Catalogue().count > 1000, "catalogue index missing from the wheel"
+          names = {s.name for s in SkillLibrary(SkillLibrary.default_dirs()).skills.values()}
+          for expected in ("samhati", "reverse-engineer", "design-system"):
+              assert expected in names, expected
+          print("wheel ok:", samhati.__version__, "|", len(names), "skills shipped")
+          PY
+
   test:
     name: py${{ matrix.python }}
     # ubuntu-22.04: 3.9 is not published for the 26.04 image yet

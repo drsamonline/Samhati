@@ -30,7 +30,8 @@ all 1,610 skills, generated from that repository's `catalog.json`. The skill bod
 not vendored: `samhati skills sync` clones the repository and points `skills_dirs` at it,
 so there is one copy on disk rather than a 96 MB duplicate inside this repo.
 
-`skills/samhati/SKILL.md` is original to this repository.
+The skills in `samhati/data/skills/` are original to this repository and ship inside the
+package, so `pip install samhati` includes them.
 
 ---
 

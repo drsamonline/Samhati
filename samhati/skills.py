@@ -85,6 +85,8 @@ class SkillLibrary:
         out.append(Path.cwd() / ".samhati" / "skills")
         out.append(Path.cwd() / "skills")
         out.append(Path.home() / ".samhati" / "skills")
+        # the skills that ship with the package, so a pip install has them too
+        out.append(Path(__file__).resolve().parent / "data" / "skills")
         out.extend(Path(p) for p in (extra or []))
         return out
 

@@ -24,8 +24,11 @@ Issues = "https://github.com/drsamonline/Samhati/issues"
 [project.scripts]
 samhati = "samhati.cli:main"
 
-[tool.setuptools]
-packages = ["samhati"]
+[tool.setuptools.packages.find]
+# A hand-written package list silently dropped samhati/vendor from the wheel.
+# Find them instead, so a new subpackage cannot be forgotten.
+include = ["samhati*"]
+namespaces = false
 
 [tool.setuptools.package-data]
-samhati = ["py.typed", "data/*.json"]
+samhati = ["py.typed", "data/*.json", "data/skills/*/SKILL.md"]
