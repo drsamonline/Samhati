@@ -115,10 +115,14 @@ def config_block(root: Path) -> List[str]:
     from . import config as config_mod
     candidates = [Path(root) / config_mod.CONFIG_NAME,
                   config_mod.HOME / config_mod.CONFIG_NAME]
-    files = []
+    files: List[Path] = []
+    seen: set = set()
     for path in candidates:
-        if path.is_file() and path not in files:
-            files.append(path)
+        key = str(path)
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        files.append(path)
     if not files:
         return ["No config file; defaults in use."]
     rows = []
