@@ -172,7 +172,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     if not args.json:
         print(BANNER, end="")
         print("provider=%s model=%s\n" % (ag.provider.id, ag.provider.model))
-    res = ag.run(args.task, max_steps=args.steps, verify=not args.no_verify)
+    if args.resume:
+        from . import agent as agent_mod2
+        state = session_mod.Session.latest_state(Path.cwd())
+        if state is None:
+            print("no saved session to continue", file=sys.stderr)
+            return 2
+        res = agent_mod2.resume(ag, state, args.task)
+    else:
+        res = ag.run(args.task, max_steps=args.steps, verify=not args.no_verify)
     if args.json:
         print(json.dumps({"text": res["text"], "status": res["status"],
                           "session": res["session"]}, indent=2))
@@ -181,6 +189,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         s = res["session"]
         print("status=%s  steps=%s  tool_calls=%s  writes=%s  verified=%s  %ss" % (
             s["status"], s["steps"], s["tool_calls"], s["writes"], s["verified"], s["seconds"]))
+        print(_cost_line(s))
         if s["status"] == "unverified":
             print("Not done: the tests did not pass. Undo with `samhati undo`.")
     return 0 if res["status"] == "done" else 1
@@ -552,6 +561,75 @@ def cmd_fidelity(args: argparse.Namespace) -> int:
     return 0 if result["verdict"] == "close" else 1
 
 
+def _cost_line(summary: Dict[str, Any]) -> str:
+    from . import cost as cost_mod
+    usage = summary.get("tokens") or {}
+    tokens = cost_mod.format_tokens(usage)
+    money = ("~%s" % cost_mod.format_usd(summary.get("cost_usd"))
+             if summary.get("cost_known") else "cost unknown")
+    return "%s  %s" % (tokens, money)
+
+
+def cmd_sessions(args: argparse.Namespace) -> int:
+    from . import cost as cost_mod
+    states = session_mod.Session.list_states(Path.cwd(), limit=args.limit)
+    if not states:
+        print("no saved sessions in this project")
+        return 0
+    print("%-18s %-9s %-8s %-16s %s" % ("session", "status", "cost", "tokens", "task"))
+    for st in states:
+        usage = st.get("tokens") or {}
+        money = ("~" + cost_mod.format_usd(st.get("cost_usd"))) if st.get("cost_known") else "?"
+        tokens = "%s/%s" % (cost_mod.format_int(usage.get("prompt", 0)),
+                            cost_mod.format_int(usage.get("completion", 0)))
+        print("%-18s %-9s %-8s %-16s %s" % (
+            st.get("session", "?")[:18], st.get("status", "?"), money, tokens,
+            (st.get("task") or "")[:60]))
+    print("\n%d session(s). `samhati resume` continues the most recent." % len(states))
+    return 0
+
+
+def cmd_resume(args: argparse.Namespace) -> int:
+    from . import agent as agent_mod, gates as gates_mod
+    state = (session_mod.Session.load_state(Path(args.id))
+             if args.id and Path(args.id).is_file() else None)
+    if state is None:
+        states = session_mod.Session.list_states(Path.cwd(), limit=50)
+        if args.id:
+            states = [s for s in states if s.get("session") == args.id] or states[:1]
+        state = states[0] if states else None
+    if state is None:
+        print("no saved session to resume", file=sys.stderr)
+        return 2
+    cfg = config_mod.load()
+    if args.yes:
+        cfg = _auto_approve(cfg)
+    interactive = not args.yes and gates_mod._tty()
+    try:
+        ag = agent_mod.build(cfg, root=Path.cwd(), provider_id=args.provider,
+                             model=args.model, interactive=interactive,
+                             on_event=None if args.json else _print_event)
+    except RuntimeError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    ag.stream = gates_mod._tty() and ag.provider.supports_stream
+    if not args.json:
+        print("resuming %s  (%s, %s)" % (state.get("session"), state.get("status"),
+                                         state.get("task", "")[:60]))
+        print("carried forward: %s\n" % _cost_line(state))
+    task = args.task or "Continue from where you stopped. Check the current state first, then finish the task."
+    res = agent_mod.resume(ag, state, task)
+    if args.json:
+        print(json.dumps({"text": res["text"], "status": res["status"],
+                          "session": res["session"]}, indent=2))
+    else:
+        s = res["session"]
+        print("\n---")
+        print("status=%s  steps=%s  writes=%s  verified=%s  %s" % (
+            s["status"], s["steps"], s["writes"], s["verified"], _cost_line(s)))
+    return 0 if res["status"] == "done" else 1
+
+
 def cmd_support(args: argparse.Namespace) -> int:
     from . import support
     written = support.write(Path.cwd(), out=Path(args.out) if args.out else None,
@@ -639,6 +717,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--stream", dest="stream", action="store_true", default=None,
                    help="print tokens as they arrive (default: on when interactive)")
     r.add_argument("--no-stream", dest="stream", action="store_false")
+    r.add_argument("--continue", dest="resume", action="store_true",
+                   help="resume the most recent session in this project")
     r.set_defaults(func=cmd_run)
 
     c = sub.add_parser("chat", help="interactive session")
@@ -741,6 +821,19 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--allow-local", action="store_true")
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
+
+    se = sub.add_parser("sessions", help="saved sessions in this project, with their cost")
+    se.add_argument("--limit", type=int, default=20)
+    se.set_defaults(func=cmd_sessions)
+
+    rs = sub.add_parser("resume", help="continue a saved session")
+    rs.add_argument("id", nargs="?", default=None)
+    rs.add_argument("--task", default=None)
+    rs.add_argument("--model", default=None)
+    rs.add_argument("--provider", default=None)
+    rs.add_argument("--yes", "-y", action="store_true")
+    rs.add_argument("--json", action="store_true")
+    rs.set_defaults(func=cmd_resume)
 
     sb = sub.add_parser("support", help="one redacted file that answers \"what is your setup?\"")
     sb.add_argument("--out", default=None)

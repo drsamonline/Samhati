@@ -140,6 +140,7 @@ class Agent:
                 return {"text": "Provider error: %s" % e, "status": "blocked",
                         "session": self.session.summary(), "messages": self.messages}
 
+            self.session.add_usage(resp.get("usage"))
             calls = resp.get("tool_calls") or []
             text = resp.get("text") or ""
             # A streamed turn already printed its text as it arrived.
@@ -183,7 +184,11 @@ class Agent:
                 self._emit("verify", ok=False, command=cmd, output=out)
                 final_text = self._repair(final_text, cmd, out, budget)
 
+        self.session.turns.append({"task": task, "status": self.session.status,
+                                   "steps": self.session.steps,
+                                   "tokens": dict(self.session.usage)})
         self.session.save()
+        self.session.save_state(self.messages)
         return {"text": final_text, "status": self.session.status,
                 "session": self.session.summary(), "messages": self.messages,
                 "verify_output": self.session.verify_output}
@@ -240,6 +245,21 @@ class Agent:
         self.session.event("verify_retry", command=cmd2, ok=ok)
         tail = "\n\n[%s after repair: %s]" % ("verified" if ok else "still failing", cmd2)
         return (resp.get("text") or final_text) + tail
+
+
+def resume(agent: "Agent", state: Dict[str, Any], task: str) -> Dict[str, Any]:
+    """Continue a saved session: keep its history, its totals, and its identity."""
+    history = state.get("messages") or []
+    # A fresh system prompt: the repository may have changed since the run stopped.
+    if history and history[0].get("role") == "system":
+        history = [{"role": "system", "content": agent.system_prompt()}] + history[1:]
+    agent.session.id = state.get("session") or agent.session.id
+    agent.session.task = state.get("task") or ""
+    agent.session.usage = state.get("tokens") or agent.session.usage
+    agent.session.cost_usd = state.get("cost_usd")
+    agent.session.cost_known = bool(state.get("cost_known"))
+    agent.session.turns = state.get("turns") or []
+    return agent.run(task, history=history or None)
 
 
 def build(cfg: Optional[Dict[str, Any]] = None, root: Optional[Path] = None,

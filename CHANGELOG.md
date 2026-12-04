@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0 — 2026-12-04
+
+What it cost, and where it stopped.
+
+### Added
+
+- **Token accounting** for every run, normalised across OpenAI, Anthropic and Gemini usage
+  shapes. Missing usage reads `tokens unknown`, never `0`.
+- **Cost estimation** from a list-price table (checked 2026-12), shown with a `~` and
+  overridable under `cost.prices`. An unknown model reports `cost unknown`, never `$0.00`.
+- **Durable sessions**: `.samhati/sessions/<id>.json` holds the task, the turns, the totals
+  and the last 40 messages, masked before they are written.
+- **`samhati sessions`** — what ran here, what it cost, where it got to.
+- **`samhati resume [ID]`** and **`samhati run --continue`** — continue with history and
+  totals intact; the system prompt is refreshed because the repository may have changed.
+- Cost appears in the run summary and in the support bundle.
+
+### Fixed
+
+- A dated model variant (`claude-sonnet-4-20250929`) found no price when only a differently
+  dated row existed; matching now ignores the date suffix.
+- `Session.list_states` returned an empty list when handed the `.samhati` directory instead
+  of the project root — which reads as "no sessions" rather than "wrong path".
+
 ## 0.7.0 — 2026-12-04
 
 Streaming, without changing the loop's contract.

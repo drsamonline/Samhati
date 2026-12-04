@@ -278,6 +278,46 @@ agent should ask before editing and almost none do.
 
 ---
 
+## What it cost, and where it stopped
+
+Every run records its tokens and its price, and every run can be resumed.
+
+```bash
+$ samhati run "add a --verbose flag" --yes
+status=done  steps=4  writes=2  verified=True  12.4s
+1.2k in / 340 out  ~$0.0004
+```
+
+```bash
+samhati sessions        # what ran here, what it cost, where it got to
+samhati resume          # continue the most recent, history and totals intact
+samhati run "next step" --continue
+```
+
+| Number | Status |
+|---|---|
+| tokens | **factual** — reported by the provider, normalised across all three wire formats |
+| cost | **derived** from a list-price table checked 2026-12, and labelled `~` for that reason |
+
+Two honesty rules:
+
+| Rule | Why |
+|---|---|
+| An unknown model reports `cost unknown`, never `$0.00` | A confident zero for an expensive model is worse than no number |
+| A provider that reports no usage says `tokens unknown` | Not `0` — an absent measurement is not a measurement |
+
+Prices are overridable, so a private gateway or a stale table is a config edit:
+
+```json
+{"cost": {"prices": {"my-model": [0.5, 1.5]}}}
+```
+
+Sessions live in `.samhati/sessions/<id>.json` — the task, the turns, the totals, and the
+last 40 messages, with secrets masked before they are written. `resume` refreshes the system
+prompt (the repository may have changed) and keeps everything else.
+
+---
+
 ## Streaming
 
 Output arrives as it is produced, in all three wire formats: OpenAI-compatible SSE,
@@ -499,7 +539,7 @@ Full list in [NOTICE](NOTICE).
 
 ```
 samhati                    set up if needed, then chat
-samhati run "task"         one bounded run     [--yes] [--steps N] [--json] [--stream]
+samhati run "task"         one bounded run     [--yes] [--steps N] [--json] [--stream] [--continue]
 samhati chat               interactive session
 samhati doctor             what is installed, what is missing  [--fix] [--json] [--only-problems]
 samhati setup              write a config, pick a route
@@ -523,6 +563,8 @@ samhati tools              which RE tools are installed
 samhati clone URL          capture a page + DESIGN.md  [--out DIR]
 samhati fidelity URL       score a rebuild  --against DIR
 samhati support            one redacted file that answers "what is your setup?"
+samhati sessions           saved sessions here, with their cost
+samhati resume [ID]        continue a saved session
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -580,7 +622,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.7.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.8.0-py3-none-any.whl
 
 # or from source
 pip install --user .
@@ -599,7 +641,7 @@ is the artifact, and it is the same one CI installs and runs on every push.
 python3 -m unittest discover -s tests
 ```
 
-190 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+210 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
 the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
 diagnostic parsers, the security rules, the performance rules and the import graph are all
 exercised against real fixtures in six languages, a real ELF binary, synthetic PE and

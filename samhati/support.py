@@ -168,7 +168,8 @@ def run_block(root: Path) -> List[str]:
     if last:
         rows += ["| | |", "|---|---|"]
         for key in ("session", "task", "provider", "model", "status", "steps",
-                    "tool_calls", "writes", "denied", "verified", "seconds"):
+                    "tool_calls", "writes", "denied", "verified", "seconds",
+                    "tokens", "cost_usd", "cost_known"):
             if key in last:
                 value = mask_cmd(str(last.get(key)))[:100]
                 rows.append("| %s | %s |" % (key, value))

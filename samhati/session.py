@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import cost as cost_mod
 from .vendor import RotatingLedger, mask_record
 
 
@@ -30,6 +31,13 @@ class Session:
         self.denied = 0
         self.verified: Optional[bool] = None
         self.verify_output = ""
+        # tokens are factual; cost is derived and labelled as such
+        self.usage: Dict[str, int] = {"prompt": 0, "completion": 0, "total": 0, "known": False}
+        self.cost_usd: Optional[float] = None
+        self.cost_known = False
+        self.cost_reason = ""
+        self.turns: List[Dict[str, Any]] = []
+        self.path: Optional[Path] = None
 
     def event(self, kind: str, **fields: Any) -> Dict[str, Any]:
         e = {"t": round(time.time() - self.started, 3), "kind": kind}
@@ -47,6 +55,26 @@ class Session:
             return "blocked"
         return "done"
 
+    def add_usage(self, raw: Optional[Dict[str, Any]]) -> None:
+        """Fold one provider response's usage into the session totals."""
+        used = cost_mod.normalise_usage(raw)
+        if not used["known"]:
+            return
+        self.usage["prompt"] += used["prompt"]
+        self.usage["completion"] += used["completion"]
+        self.usage["total"] += used["total"]
+        self.usage["known"] = True
+        self._recompute_cost()
+
+    def _recompute_cost(self) -> None:
+        from . import config as config_mod
+        cfg = config_mod.load()
+        overrides = ((cfg.get("cost") or {}).get("prices")) or {}
+        est = cost_mod.estimate(self.usage, self.model, self.provider, overrides)
+        self.cost_known = bool(est["known"])
+        self.cost_usd = est["usd"]
+        self.cost_reason = est.get("reason", "")
+
     def summary(self) -> Dict[str, Any]:
         return {
             "session": self.id,
@@ -60,7 +88,61 @@ class Session:
             "denied": self.denied,
             "verified": self.verified,
             "seconds": round(time.time() - self.started, 2),
+            "tokens": dict(self.usage),
+            "cost_usd": self.cost_usd,
+            "cost_known": self.cost_known,
         }
+
+    # -- durability ------------------------------------------------------
+    def to_dict(self, messages: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        data = self.summary()
+        data.update({"created": self.started, "updated": time.time(),
+                     "cwd": str(Path.cwd()), "turns": self.turns[-50:],
+                     "cost_reason": self.cost_reason})
+        if messages:
+            data["messages"] = messages[-40:]
+        return mask_record(data)
+
+    def save_state(self, messages: Optional[List[Dict[str, Any]]] = None) -> Optional[Path]:
+        """One file per session, under .samhati/sessions/, so a run can be resumed."""
+        try:
+            folder = self.root / "sessions"
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / ("%s.json" % self.id)
+            target.write_text(json.dumps(self.to_dict(messages), indent=2), encoding="utf-8")
+            self.path = target
+            return target
+        except OSError:
+            return None
+
+    @classmethod
+    def load_state(cls, path: Path) -> Optional[Dict[str, Any]]:
+        try:
+            return json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    @classmethod
+    def list_states(cls, root: Optional[Path] = None, limit: int = 20) -> List[Dict[str, Any]]:
+        base = Path(root or Path.cwd())
+        # Accept either the project root or the .samhati directory itself: passing one
+        # where the other is expected used to return an empty list, which reads as
+        # "no sessions" rather than "wrong path".
+        folder = base / "sessions" if (base / "sessions").is_dir() else base / ".samhati" / "sessions"
+        if not folder.is_dir():
+            return []
+        out = []
+        for path in sorted(folder.glob("*.json"), reverse=True)[:limit]:
+            data = cls.load_state(path)
+            if data:
+                data["_path"] = str(path)
+                out.append(data)
+        return out
+
+    @classmethod
+    def latest_state(cls, root: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+        states = cls.list_states(root, limit=1)
+        return states[0] if states else None
 
     def save(self, name: str = "runs.jsonl") -> Optional[Path]:
         try:
