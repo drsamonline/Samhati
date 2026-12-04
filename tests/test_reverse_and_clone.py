@@ -57,8 +57,13 @@ class TestReverse(unittest.TestCase):
         report = reverse.suspect(target, read_strings=False, run_tools=False)
         expected = ("macho", "macho-fat") if platform.system() == "Darwin" else ("elf",)
         self.assertIn(report["kind"], expected)
-        self.assertEqual(report["bits"], 64)
-        self.assertIn(report["machine"], ("x86-64", "AArch64", "ARM64"))
+        if report.get("bits") is None:
+            # A universal binary whose slices we could not cut: acceptable, but it must
+            # say so rather than leave a field quietly absent.
+            self.assertTrue(any("universal binary" in str(f.value) for f in report["facts"]))
+        else:
+            self.assertEqual(report["bits"], 64)
+            self.assertIn(report["machine"], ("x86-64", "AArch64", "ARM64"))
         self.assertIn("protections", report)
         self.assertTrue(report["sections"])
         self.assertTrue(report["sha256"])

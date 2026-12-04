@@ -426,6 +426,12 @@ def parse_macho(data: bytes) -> Dict[str, Any]:
                     out["facts"].append(Fact("slice %d" % i, "%s %d-bit" % (
                         inner.get("machine"), inner.get("bits", 0)), "fat arch", ""))
                     break
+        if out.get("bits") is None:
+            # Never leave a field silently missing: say why it is absent.
+            out["facts"].append(Fact(
+                "format detail",
+                "universal binary; per-architecture fields were not extracted",
+                "fat header", "no slice parsed"))
         return out
     is64 = magic in (b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe")
     endian = ">" if magic in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf") else "<"
