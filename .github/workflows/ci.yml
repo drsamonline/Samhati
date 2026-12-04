@@ -150,7 +150,7 @@ jobs:
       - name: Doctor reports, never crashes
         run: |
           set -e
-          python -m samhati doctor --json --no-probe > /tmp/doc.json
+          python -m samhati doctor --json --no-probe > /tmp/doc.json   # report only
           python -c "
           import json
           checks = json.load(open('/tmp/doc.json'))

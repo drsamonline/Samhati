@@ -147,7 +147,7 @@ class TestCliDoctor(unittest.TestCase):
             code = cli.main(["doctor", "--json", "--no-probe"])
         payload = json.loads(buf.getvalue())
         self.assertTrue(any(c["id"] == "python" for c in payload))
-        self.assertIn(code, (0, 1))
+        self.assertEqual(code, 0, "doctor is a report; only --strict may fail")
 
     def test_doctor_human_output_names_missing_things(self):
         buf = io.StringIO()
@@ -156,6 +156,14 @@ class TestCliDoctor(unittest.TestCase):
         text = buf.getvalue()
         self.assertIn("checks:", text)
         self.assertTrue("MISS" in text or "Nothing missing" in text)
+
+    def test_doctor_strict_fails_when_something_is_missing(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["doctor", "--json", "--no-probe", "--strict"])
+        payload = json.loads(buf.getvalue())
+        missing = [c for c in payload if c["status"] in ("missing", "broken", "degraded")]
+        self.assertEqual(code, 1 if missing else 0)
 
     def test_doctor_never_offers_a_manual_step_to_run(self):
         buf = io.StringIO()

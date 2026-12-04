@@ -93,7 +93,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     checks = preflight.run(Path.cwd(), cfg=cfg, probe=not args.no_probe)
     if args.json:
         print(json.dumps([c.as_dict() for c in checks], indent=2))
-        return 0 if not preflight.actionable(checks) else 1
+        return 1 if (args.strict and preflight.actionable(checks)) else 0
     print(BANNER, end="")
     print("python %s on %s · %s" % (sys.version.split()[0], sys.platform, Path.cwd()))
     print()
@@ -107,7 +107,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print("  %d. %-26s %s" % (i, c.label, c.fixes[0].command))
     if not args.fix:
         print("\nRun `samhati doctor --fix` to be offered these one at a time.")
-        return 0
+        return 1 if args.strict else 0
     return _run_fixes(todo, cfg, assume_yes=args.yes)
 
 
@@ -619,6 +619,8 @@ def build_parser() -> argparse.ArgumentParser:
     doc.add_argument("--json", action="store_true")
     doc.add_argument("--no-probe", action="store_true", help="skip the live provider round trip")
     doc.add_argument("--only-problems", action="store_true")
+    doc.add_argument("--strict", action="store_true",
+                     help="exit 1 if anything is missing (for a Dockerfile or CI gate)")
     doc.set_defaults(func=cmd_doctor)
     sub.add_parser("setup", help="write a config and pick a route").set_defaults(func=cmd_setup)
 
