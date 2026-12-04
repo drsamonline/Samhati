@@ -55,10 +55,10 @@ class TestReverse(unittest.TestCase):
         if target is None or not target.is_file():
             self.skipTest("no /bin/ls on this platform")
         report = reverse.suspect(target, read_strings=False, run_tools=False)
-        expected = "macho" if platform.system() == "Darwin" else "elf"
-        self.assertEqual(report["kind"], expected)
+        expected = ("macho", "macho-fat") if platform.system() == "Darwin" else ("elf",)
+        self.assertIn(report["kind"], expected)
         self.assertEqual(report["bits"], 64)
-        self.assertIn(report["machine"], ("x86-64", "AArch64"))
+        self.assertIn(report["machine"], ("x86-64", "AArch64", "ARM64"))
         self.assertIn("protections", report)
         self.assertTrue(report["sections"])
         self.assertTrue(report["sha256"])

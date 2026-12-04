@@ -401,9 +401,31 @@ def parse_macho(data: bytes) -> Dict[str, Any]:
         return out
     magic = data[:4]
     if magic in (b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):
-        out["facts"].append(Fact("format", "fat binary (multiple architectures)",
-                                 "magic", magic.hex()))
+        # A universal binary: several architectures concatenated. Parse the first slice
+        # rather than giving up, and say how many are in there.
+        endian = ">" if magic == b"\xca\xfe\xba\xbe" else "<"
+        try:
+            nfat = struct.unpack_from(endian + "I", data, 4)[0]
+        except struct.error:
+            nfat = 0
+        out["facts"].append(Fact("format", "fat binary, %d architecture(s)" % nfat,
+                                 "fat header", magic.hex()))
         out["fat"] = True
+        out["slices"] = nfat
+        if 0 < nfat <= 32 and 8 + nfat * 20 <= len(data):
+            for i in range(nfat):
+                cputype, cpusub, offset, size, align = struct.unpack_from(
+                    endian + "IIIII", data, 8 + i * 20)
+                if offset + size > len(data) or size < 32:
+                    continue
+                inner = parse_macho(data[offset:offset + size])
+                if inner.get("machine"):
+                    for key in ("bits", "machine", "filetype", "protections", "needed"):
+                        if inner.get(key):
+                            out[key] = inner[key]
+                    out["facts"].append(Fact("slice %d" % i, "%s %d-bit" % (
+                        inner.get("machine"), inner.get("bits", 0)), "fat arch", ""))
+                    break
         return out
     is64 = magic in (b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe")
     endian = ">" if magic in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf") else "<"
