@@ -224,6 +224,18 @@ jobs:
           print("support bundle is clean:", len(text), "chars")
           PY
 
+      - name: Evals pass, and can fail
+        run: |
+          set -e
+          python -m samhati eval | tee /tmp/eval.txt
+          grep -q "8/8 passed" /tmp/eval.txt
+          python -m samhati eval --json > /tmp/eval.json
+          python -c "
+          import json
+          d = json.load(open('/tmp/eval.json'))
+          assert d['summary']['passed'] == d['summary']['total'], d['summary']
+          print('evals:', d['summary']['passed'], 'of', d['summary']['total'])"
+
       - name: Catalogue is present
         run: |
           python -c "

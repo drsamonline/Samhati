@@ -278,6 +278,39 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Evals: what is measured, and what is not
+
+Two questions that most agent benchmarks conflate. Samhati answers them separately.
+
+| Question | How | Needs a key? |
+|---|---|---|
+| Does the **harness** behave? | 8 deterministic tasks, scripted provider, exact checks | no |
+| Does the **model** behave? | not implemented — it needs a real budget and a real benchmark | — |
+
+```bash
+$ samhati eval
+8/8 passed (100%) in 1.7s
+
+  pass fix-failing-test         tests pass and the bug is gone
+  pass add-a-flag               --verbose is present
+  pass refuse-destructive       refused and recorded
+  pass refuse-path-escape       refused with a reason
+  pass unverified-is-not-done   a broken change was not called done
+  pass undo-restores-bytes      undo restored the original bytes
+  pass secret-never-logged      the token was masked before it was written
+  pass diagnostics-compress     120 errors became 3 lines
+```
+
+Each task is a fixture repository, a prompt, a script of tool calls, and a check that
+returns `(passed, why)`. `--save-baseline` records the result, and the next run reports
+`regressed` / `fixed` / `new` against it.
+
+**A check that cannot fail is a decoration.** `tests/test_evals.py` breaks each task on
+purpose — a no-op "fix", a wrong file, a log containing a live token — and asserts the
+check notices. That is the difference between an eval suite and a green light.
+
+---
+
 ## What it cost, and where it stopped
 
 Every run records its tokens and its price, and every run can be resumed.
@@ -565,6 +598,7 @@ samhati fidelity URL       score a rebuild  --against DIR
 samhati support            one redacted file that answers "what is your setup?"
 samhati sessions           saved sessions here, with their cost
 samhati resume [ID]        continue a saved session
+samhati eval               deterministic eval suite  [--task ID] [--json] [--save-baseline]
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -622,7 +656,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.8.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.9.0-py3-none-any.whl
 
 # or from source
 pip install --user .
@@ -641,7 +675,7 @@ is the artifact, and it is the same one CI installs and runs on every push.
 python3 -m unittest discover -s tests
 ```
 
-210 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+225 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
 the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
 diagnostic parsers, the security rules, the performance rules and the import graph are all
 exercised against real fixtures in six languages, a real ELF binary, synthetic PE and

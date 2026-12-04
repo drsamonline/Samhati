@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.0 — 2026-12-04
+
+An eval harness, and proof that it can fail.
+
+### Added
+
+- **`samhati eval`** — 8 deterministic tasks with exact checks: fix a failing test, add a
+  flag, refuse a catastrophic command, refuse a path escape, refuse to call a broken change
+  done, undo to the byte, keep a token out of the log, compress 120 errors to 3 lines.
+- **Baselines**: `--save-baseline` records the result; the next run reports `regressed`,
+  `fixed` and `new`.
+- **Meta-tests that break each task on purpose** and assert the check notices — a check that
+  cannot fail is not a check.
+- CI runs the suite and asserts 8/8 on every push.
+
+### Design
+
+- The deterministic suite measures the **harness** — loop, gates, undo, verification,
+  redaction — with a scripted provider. No key, no cost, no flake.
+- `--live` is deliberately not implemented: measuring the **model** needs a real budget and
+  a real benchmark, and pretending otherwise would be the exact dishonesty this suite exists
+  to prevent.
+
 ## 0.8.0 — 2026-12-04
 
 What it cost, and where it stopped.

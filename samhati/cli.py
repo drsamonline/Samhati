@@ -570,6 +570,27 @@ def _cost_line(summary: Dict[str, Any]) -> str:
     return "%s  %s" % (tokens, money)
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    from . import evals
+    if args.live:
+        print("--live needs a real provider and a real budget; the deterministic suite is\n"
+              "what runs here. Point SAMHATI_PROVIDER at a model and use `samhati run` to\n"
+              "replay a single task by hand.", file=sys.stderr)
+        return 2
+    results = evals.run(only=args.task or None, keep=args.keep)
+    if args.json:
+        print(evals.to_json(results))
+    else:
+        print(evals.render(results))
+        diff = evals.compare(results)
+        if diff:
+            print("\n" + evals.render_compare(diff))
+        if args.save_baseline:
+            path = evals.save_baseline(results)
+            print("\nbaseline saved to %s" % path)
+    return 0 if all(r.passed for r in results) else 1
+
+
 def cmd_sessions(args: argparse.Namespace) -> int:
     from . import cost as cost_mod
     states = session_mod.Session.list_states(Path.cwd(), limit=args.limit)
@@ -821,6 +842,14 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--allow-local", action="store_true")
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
+
+    ev = sub.add_parser("eval", help="run the deterministic eval suite")
+    ev.add_argument("--task", action="append", default=None, help="one task id, repeatable")
+    ev.add_argument("--json", action="store_true")
+    ev.add_argument("--keep", action="store_true", help="keep the fixture directories")
+    ev.add_argument("--save-baseline", action="store_true")
+    ev.add_argument("--live", action="store_true", help="not implemented: needs a budget")
+    ev.set_defaults(func=cmd_eval)
 
     se = sub.add_parser("sessions", help="saved sessions in this project, with their cost")
     se.add_argument("--limit", type=int, default=20)
