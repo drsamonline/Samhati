@@ -278,6 +278,31 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Streaming
+
+Output arrives as it is produced, in all three wire formats: OpenAI-compatible SSE,
+Anthropic's `content_block_delta` events, and Gemini's `streamGenerateContent`. Tool-call
+arguments are reassembled across chunks — a tool call split over six deltas arrives whole.
+
+```bash
+samhati run "explain this repo" --stream     # tokens as they arrive
+samhati run "explain this repo" --no-stream  # one block, for a log or a pipe
+samhati serve --port 8788                    # /v1/chat/completions streams too
+```
+
+On by default when stdout is a terminal and off when it is not, so `--json` and a redirect
+never get half a sentence.
+
+Three rules keep it honest:
+
+| Rule | Why |
+|---|---|
+| A route that cannot stream yields one `done` event, not fake deltas | `MockProvider` and unknown providers take the same path as everyone else |
+| A stream that ends without a `done` event falls back to one blocking call | A truncated stream is a provider bug, not a lost turn |
+| The loop's contract does not change | `chat()` and `stream()` return the same shape, so nothing downstream branches |
+
+---
+
 ## Reverse engineering, with the receipts
 
 A binary is not a mystery, it is a file with a header. Samhati parses **ELF, PE and Mach-O
@@ -474,7 +499,7 @@ Full list in [NOTICE](NOTICE).
 
 ```
 samhati                    set up if needed, then chat
-samhati run "task"         one bounded run     [--yes] [--steps N] [--json] [--no-verify]
+samhati run "task"         one bounded run     [--yes] [--steps N] [--json] [--stream]
 samhati chat               interactive session
 samhati doctor             what is installed, what is missing  [--fix] [--json] [--only-problems]
 samhati setup              write a config, pick a route
@@ -555,7 +580,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.6.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-0.7.0-py3-none-any.whl
 
 # or from source
 pip install --user .
@@ -574,7 +599,7 @@ is the artifact, and it is the same one CI installs and runs on every push.
 python3 -m unittest discover -s tests
 ```
 
-180 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+190 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
 the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
 diagnostic parsers, the security rules, the performance rules and the import graph are all
 exercised against real fixtures in six languages, a real ELF binary, synthetic PE and

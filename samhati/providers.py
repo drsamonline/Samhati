@@ -27,6 +27,53 @@ class ProviderError(RuntimeError):
         self.retryable = retryable
 
 
+def _sse(url: str, payload: dict, headers: Dict[str, str], timeout: int = 120):
+    """Yield the `data:` payload of each server-sent event, decoded.
+
+    One reader for three vendors: they all send `data: {...}` lines, and differ only in
+    what is inside. `[DONE]` ends the stream. A comment line starts with a colon.
+    """
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "text/event-stream")
+    req.add_header("User-Agent", USER_AGENT)
+    for k, v in headers.items():
+        if v:
+            req.add_header(k, v)
+    try:
+        resp = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", "replace")[:600]
+        except Exception:
+            pass
+        raise ProviderError("HTTP %s from %s: %s" % (e.code, url.split("?")[0], detail),
+                            status=e.code, retryable=e.code >= 500 or e.code == 429)
+    except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
+        raise ProviderError("transport error reaching %s: %s" % (url.split("?")[0], e),
+                            retryable=True)
+    try:
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line or line.startswith(":"):
+                continue
+            if line.startswith("data:"):
+                payload_text = line[5:].strip()
+                if payload_text == "[DONE]":
+                    return
+                try:
+                    yield json.loads(payload_text)
+                except ValueError:
+                    continue
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+
 def _post(url: str, payload: dict, headers: Dict[str, str], timeout: int = 120) -> dict:
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST")
@@ -103,6 +150,23 @@ class Provider:
                 time.sleep(min(4, 1 + attempt))
         raise last or ProviderError("no attempt made")
 
+    #: whether this route can stream. Mock and anything unknown answer False, and the
+    #: loop falls back to one complete response rather than pretending to stream.
+    supports_stream = False
+
+    def stream(self, messages: List[Dict[str, Any]], tools: Optional[List[dict]] = None,
+               max_tokens: int = 4096, temperature: float = 0.2):
+        """Yield {"type": "text", "text": delta} as tokens arrive, then one
+        {"type": "done", "result": {...}} with the same shape chat() returns.
+
+        The default implementation makes one blocking call and yields the whole text:
+        identical result, no incremental output. A caller must never have to care.
+        """
+        result = self.chat(messages, tools, max_tokens, temperature)
+        if result.get("text"):
+            yield {"type": "text", "text": result["text"]}
+        yield {"type": "done", "result": result}
+
     def _chat(self, messages, tools, max_tokens, temperature) -> Dict[str, Any]:
         raise NotImplementedError
 
@@ -112,6 +176,8 @@ class Provider:
 # Together, Mistral, xAI, Cerebras, Ollama and llama.cpp all speak this.
 # --------------------------------------------------------------------------
 class OpenAICompat(Provider):
+    supports_stream = True
+
     def _headers(self) -> Dict[str, str]:
         h = {}
         if self.api_key:
@@ -149,9 +215,51 @@ class OpenAICompat(Provider):
             "raw": data,
         }
 
+    def stream(self, messages, tools=None, max_tokens=4096, temperature=0.2):
+        payload: Dict[str, Any] = {
+            "model": self.model, "messages": messages, "max_tokens": max_tokens,
+            "temperature": temperature, "stream": True,
+        }
+        if tools:
+            payload["tools"] = [{"type": "function", "function": t} for t in tools]
+            payload["tool_choice"] = "auto"
+        text_parts: List[str] = []
+        calls: Dict[int, Dict[str, str]] = {}
+        usage: Dict[str, Any] = {}
+        model = self.model
+        for chunk in _sse(self.base_url + "/chat/completions", payload, self._headers(), self.timeout):
+            if chunk.get("model"):
+                model = chunk["model"]
+            if chunk.get("usage"):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                piece = delta.get("content")
+                if piece:
+                    text_parts.append(piece)
+                    yield {"type": "text", "text": piece}
+                for tc in delta.get("tool_calls") or []:
+                    idx = int(tc.get("index") or 0)
+                    slot = calls.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                    if tc.get("id"):
+                        slot["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        slot["name"] = fn["name"]
+                    if fn.get("arguments"):
+                        slot["arguments"] += fn["arguments"]
+        ordered = [{"id": calls[i]["id"] or "call_%d" % i,
+                    "name": calls[i]["name"],
+                    "arguments": calls[i]["arguments"] or "{}"}
+                   for i in sorted(calls)]
+        yield {"type": "done", "result": {"text": "".join(text_parts), "tool_calls": ordered,
+                                          "usage": usage, "model": model, "raw": {}}}
+
 
 # --------------------------------------------------------------------------
 class AnthropicProvider(Provider):
+    supports_stream = True
+
     def _chat(self, messages, tools, max_tokens, temperature):
         system_parts, converted = [], []
         for m in messages:
@@ -215,9 +323,76 @@ class AnthropicProvider(Provider):
             "raw": data,
         }
 
+    def stream(self, messages, tools=None, max_tokens=4096, temperature=0.2):
+        system_parts, converted = [], []
+        for m in messages:
+            role = m.get("role")
+            if role == "system":
+                system_parts.append(m.get("content") or "")
+            elif role == "tool":
+                converted.append({"role": "user", "content": [{
+                    "type": "tool_result", "tool_use_id": m.get("tool_call_id") or "",
+                    "content": m.get("content") or ""}]})
+            elif role == "assistant" and m.get("tool_calls"):
+                blocks: List[dict] = []
+                if m.get("content"):
+                    blocks.append({"type": "text", "text": m["content"]})
+                for c in m["tool_calls"]:
+                    try:
+                        args = json.loads(c.get("arguments") or "{}")
+                    except ValueError:
+                        args = {}
+                    blocks.append({"type": "tool_use", "id": c.get("id"),
+                                   "name": c.get("name"), "input": args})
+                converted.append({"role": "assistant", "content": blocks})
+            else:
+                converted.append({"role": role, "content": m.get("content") or ""})
+
+        payload: Dict[str, Any] = {"model": self.model, "max_tokens": max_tokens,
+                                   "temperature": temperature, "messages": converted,
+                                   "stream": True}
+        if system_parts:
+            payload["system"] = "\n\n".join(system_parts)
+        if tools:
+            payload["tools"] = [{"name": t["name"], "description": t.get("description", ""),
+                                 "input_schema": t.get("parameters") or {"type": "object",
+                                                                         "properties": {}}}
+                                for t in tools]
+        headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
+        text_parts: List[str] = []
+        blocks: Dict[int, Dict[str, Any]] = {}
+        usage: Dict[str, Any] = {}
+        for event in _sse(self.base_url + "/messages", payload, headers, self.timeout):
+            kind = event.get("type")
+            if kind == "content_block_start":
+                block = event.get("content_block") or {}
+                if block.get("type") == "tool_use":
+                    blocks[int(event.get("index") or 0)] = {
+                        "id": block.get("id") or "", "name": block.get("name") or "",
+                        "arguments": ""}
+            elif kind == "content_block_delta":
+                delta = event.get("delta") or {}
+                if delta.get("type") == "text_delta" and delta.get("text"):
+                    text_parts.append(delta["text"])
+                    yield {"type": "text", "text": delta["text"]}
+                elif delta.get("type") == "input_json_delta":
+                    slot = blocks.setdefault(int(event.get("index") or 0),
+                                             {"id": "", "name": "", "arguments": ""})
+                    slot["arguments"] += delta.get("partial_json") or ""
+            elif kind == "message_start":
+                usage.update((event.get("message") or {}).get("usage") or {})
+            elif kind == "message_delta":
+                usage.update(event.get("usage") or {})
+        calls = [{"id": blocks[i]["id"] or "call_%d" % i, "name": blocks[i]["name"],
+                  "arguments": blocks[i]["arguments"] or "{}"} for i in sorted(blocks)]
+        yield {"type": "done", "result": {"text": "".join(text_parts), "tool_calls": calls,
+                                          "usage": usage, "model": self.model, "raw": {}}}
+
 
 # --------------------------------------------------------------------------
 class GeminiProvider(Provider):
+    supports_stream = True
+
     def _chat(self, messages, tools, max_tokens, temperature):
         system_parts, contents = [], []
         for m in messages:
@@ -282,6 +457,62 @@ class GeminiProvider(Provider):
             "model": self.model,
             "raw": data,
         }
+
+    def stream(self, messages, tools=None, max_tokens=4096, temperature=0.2):
+        # Gemini streams the same body with alt=sse; a functionCall arrives whole.
+        system_parts, contents = [], []
+        for m in messages:
+            role = m.get("role")
+            if role == "system":
+                system_parts.append(m.get("content") or "")
+            elif role == "tool":
+                contents.append({"role": "user", "parts": [{"functionResponse": {
+                    "name": m.get("name") or "tool",
+                    "response": {"content": m.get("content") or ""}}}]})
+            elif role == "assistant":
+                parts: List[dict] = []
+                if m.get("content"):
+                    parts.append({"text": m["content"]})
+                for c in m.get("tool_calls") or []:
+                    try:
+                        args = json.loads(c.get("arguments") or "{}")
+                    except ValueError:
+                        args = {}
+                    parts.append({"functionCall": {"name": c.get("name"), "args": args}})
+                if parts:
+                    contents.append({"role": "model", "parts": parts})
+            else:
+                contents.append({"role": "user", "parts": [{"text": m.get("content") or ""}]})
+        payload: Dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": {"maxOutputTokens": max_tokens, "temperature": temperature},
+        }
+        if system_parts:
+            payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
+        if tools:
+            payload["tools"] = [{"functionDeclarations": [{
+                "name": t["name"], "description": t.get("description", ""),
+                "parameters": t.get("parameters") or {"type": "object", "properties": {}}}
+                for t in tools]}]
+        url = "%s/models/%s:streamGenerateContent?alt=sse&key=%s" % (
+            self.base_url, self.model, self.api_key)
+        text_parts: List[str] = []
+        calls: List[Dict[str, str]] = []
+        usage: Dict[str, Any] = {}
+        for chunk in _sse(url, payload, {}, self.timeout):
+            if chunk.get("usageMetadata"):
+                usage = chunk["usageMetadata"]
+            for cand in chunk.get("candidates") or []:
+                for part in (cand.get("content") or {}).get("parts", []):
+                    if part.get("text"):
+                        text_parts.append(part["text"])
+                        yield {"type": "text", "text": part["text"]}
+                    if part.get("functionCall"):
+                        fc = part["functionCall"]
+                        calls.append({"id": "call_%d" % len(calls), "name": fc.get("name") or "",
+                                      "arguments": json.dumps(fc.get("args") or {})})
+        yield {"type": "done", "result": {"text": "".join(text_parts), "tool_calls": calls,
+                                          "usage": usage, "model": self.model, "raw": {}}}
 
 
 def build(spec: Dict[str, Any], model: Optional[str] = None, timeout: int = 120) -> Provider:

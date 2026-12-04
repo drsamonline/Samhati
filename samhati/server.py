@@ -84,6 +84,8 @@ def make_handler(provider, cfg: Dict[str, Any]):
                 fn = t.get("function") or t
                 tools.append({"name": fn.get("name"), "description": fn.get("description", ""),
                               "parameters": fn.get("parameters") or {"type": "object", "properties": {}}})
+            if body.get("stream") and getattr(provider, "supports_stream", False):
+                return self._stream(messages, tools or None, body)
             try:
                 resp = provider.chat(messages, tools=tools or None,
                                      max_tokens=int(body.get("max_tokens") or 4096),
@@ -91,6 +93,54 @@ def make_handler(provider, cfg: Dict[str, Any]):
             except Exception as e:
                 return self._json(502, {"error": {"message": str(e), "type": "provider_error"}})
             return self._json(200, _openai_shape(resp, body.get("model") or provider.model))
+
+        def _stream(self, messages, tools, body):
+            """Server-sent events in the OpenAI chunk shape, forwarded as they arrive."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            # No "Connection: keep-alive": the handler speaks HTTP/1.0 and closes when
+            # it returns, so promising otherwise leaves the client waiting for a body
+            # that will never end.
+            self.end_headers()
+            cid = "chatcmpl-" + uuid.uuid4().hex[:24]
+            model = body.get("model") or provider.model
+            index = 0
+
+            def send(delta, finish=None):
+                chunk = {"id": cid, "object": "chat.completion.chunk",
+                         "created": int(time.time()), "model": model,
+                         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+                self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode("utf-8"))
+                self.wfile.flush()
+
+            try:
+                send({"role": "assistant", "content": ""})
+                for event in provider.stream(messages, tools=tools,
+                                             max_tokens=int(body.get("max_tokens") or 4096),
+                                             temperature=float(body.get("temperature") or 0.2)):
+                    if event.get("type") == "text":
+                        send({"content": event["text"]})
+                    elif event.get("type") == "done":
+                        for call in event["result"].get("tool_calls") or []:
+                            send({"tool_calls": [{
+                                "index": index, "id": call.get("id") or "call_%d" % index,
+                                "type": "function",
+                                "function": {"name": call.get("name"),
+                                             "arguments": call.get("arguments") or "{}"}}]})
+                            index += 1
+                send({}, finish="tool_calls" if index else "stop")
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as e:                      # noqa: BLE001
+                try:
+                    send({"content": "\n[stream error: %s]" % e}, finish="stop")
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
     return Handler
 

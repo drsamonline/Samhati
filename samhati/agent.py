@@ -60,7 +60,7 @@ class Agent:
                  gate: Optional[gates.Gate] = None, session: Optional[session_mod.Session] = None,
                  skills: Optional[skills_mod.SkillLibrary] = None,
                  registry: Optional[tools_mod.Registry] = None,
-                 on_event=None, include_web: bool = True):
+                 on_event=None, include_web: bool = True, stream: bool = False):
         self.cfg = cfg or config_mod.default_config()
         self.provider = provider
         self.root = Path(root or Path.cwd()).resolve()
@@ -80,6 +80,7 @@ class Agent:
             root=self.root, gate=self.gate, undo=self.undo, session=self.session,
             index=self.index, skills=self.skills, catalogue=self.catalogue)
         self.on_event = on_event
+        self.stream = stream
         self.messages: List[Dict[str, Any]] = []
 
     # -- prompt ----------------------------------------------------------
@@ -133,7 +134,7 @@ class Agent:
                 self.messages = compacted
                 self.session.event("compact", saved_tokens=saved)
             try:
-                resp = self.provider.chat(self.messages, tools=self.registry.schemas())
+                resp = self._ask()
             except Exception as e:
                 self.session.event("provider_error", error=str(e))
                 return {"text": "Provider error: %s" % e, "status": "blocked",
@@ -141,8 +142,10 @@ class Agent:
 
             calls = resp.get("tool_calls") or []
             text = resp.get("text") or ""
-            if text:
+            # A streamed turn already printed its text as it arrived.
+            if text and not getattr(self, "_streamed_text", False):
                 self._emit("text", text=text)
+            self._streamed_text = False
             self.session.event("step", n=step + 1, tool_calls=len(calls), text=text[:400])
 
             if not calls:
@@ -184,6 +187,28 @@ class Agent:
         return {"text": final_text, "status": self.session.status,
                 "session": self.session.summary(), "messages": self.messages,
                 "verify_output": self.session.verify_output}
+
+    def _ask(self) -> Dict[str, Any]:
+        """One model turn. Streams when the route can and the caller wants it, and
+        returns exactly the same shape either way — the loop must not care."""
+        tools = self.registry.schemas()
+        if not (self.stream and getattr(self.provider, "supports_stream", False)):
+            return self.provider.chat(self.messages, tools=tools)
+        result: Optional[Dict[str, Any]] = None
+        self._streamed_text = False
+        for event in self.provider.stream(self.messages, tools=tools):
+            if event.get("type") == "text":
+                self._streamed_text = True
+                self._emit("delta", text=event["text"])
+            elif event.get("type") == "done":
+                result = event["result"]
+        if result is None:
+            # A stream that ended without a done event is a provider bug, not a
+            # silent success: fall back to one blocking call rather than lose the turn.
+            self.session.event("stream_incomplete")
+            return self.provider.chat(self.messages, tools=tools)
+        self._emit("delta_end")
+        return result
 
     def _repair(self, final_text: str, cmd: str, out: str, budget: int) -> str:
         """One bounded repair turn, then stop. Never an unbounded retry loop."""

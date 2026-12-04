@@ -33,7 +33,12 @@ BANNER = """samhati %s — a coding agent whose model is optional and never trus
 
 
 def _print_event(kind: str, kw: Dict[str, Any]) -> None:
-    if kind == "text" and kw.get("text"):
+    if kind == "delta" and kw.get("text"):
+        sys.stdout.write(kw["text"])
+        sys.stdout.flush()
+    elif kind == "delta_end":
+        print()
+    elif kind == "text" and kw.get("text"):
         print(kw["text"])
     elif kind == "tool":
         args = kw.get("args") or {}
@@ -154,10 +159,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.yes:
         cfg = _auto_approve(cfg)
     interactive = not args.yes and gates._tty()
+    if args.stream is None:
+        args.stream = gates._tty()
     try:
         ag = agent_mod.build(cfg, root=Path.cwd(), provider_id=args.provider, model=args.model,
                              interactive=interactive,
                              on_event=None if args.json else _print_event)
+        ag.stream = bool(args.stream) and not args.json and ag.provider.supports_stream
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -192,6 +200,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
     try:
         ag = agent_mod.build(cfg, root=Path.cwd(), provider_id=args.provider, model=args.model,
                              interactive=gates._tty(), on_event=_print_event)
+        ag.stream = ag.provider.supports_stream
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -627,6 +636,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--provider", default=None)
     r.add_argument("--no-verify", action="store_true")
     r.add_argument("--json", action="store_true")
+    r.add_argument("--stream", dest="stream", action="store_true", default=None,
+                   help="print tokens as they arrive (default: on when interactive)")
+    r.add_argument("--no-stream", dest="stream", action="store_false")
     r.set_defaults(func=cmd_run)
 
     c = sub.add_parser("chat", help="interactive session")

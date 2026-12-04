@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.7.0 — 2026-12-04
+
+Streaming, without changing the loop's contract.
+
+### Added
+
+- **Streaming for all three wire formats**: OpenAI-compatible SSE, Anthropic
+  `content_block_delta` (text and `input_json_delta`), and Gemini `streamGenerateContent`.
+- **Tool calls reassembled across chunks** — a call split over several deltas arrives whole.
+- **`samhati run --stream` / `--no-stream`**, defaulting to on for a terminal and off for a
+  pipe, so `--json` and redirects never receive half a sentence.
+- **The HTTP endpoint streams**: `POST /v1/chat/completions` with `"stream": true` returns
+  OpenAI-shaped chunks and `data: [DONE]`.
+
+### Design
+
+- `stream()` and `chat()` return the same shape, so the agent loop does not branch.
+- A provider that cannot stream yields one `done` event rather than inventing deltas.
+- A stream that ends without a `done` event falls back to one blocking call — a truncated
+  stream is a provider bug, never a silently lost turn.
+
+### Fixed
+
+- The SSE handler advertised `Connection: keep-alive` while speaking HTTP/1.0, which left a
+  client waiting for a body that would never end.
+- Streamed text was printed twice: once as deltas and again as the assembled message.
+
 ## 0.6.0 — 2026-12-04
 
 The reporting story is finished: a bundle, a repair-then-diagnose loop, and problems that
