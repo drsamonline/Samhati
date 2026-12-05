@@ -331,6 +331,25 @@ for _lid, _spec in LANGS.items():
         EXT_TO_LANG.setdefault(_e.lower(), _lid)
 
 
+#: A language that is a superset of another shares its rules. TypeScript is JavaScript with
+#: types, and `strcpy` in C++ is the same call it is in C — so a rule written for the base
+#: language applies to the extension. Without this, every JavaScript rule silently skipped
+#: every `.ts` file, which was true of 8 repositories in one estate.
+LANG_FAMILY = {
+    "typescript": ("javascript",),
+    "cpp": ("c",),
+    "tsx": ("typescript", "javascript"),
+}
+
+
+def family(lang_id: str) -> set:
+    """The languages whose rules apply to this one, including itself."""
+    out = {lang_id}
+    for parent in LANG_FAMILY.get(lang_id, ()):
+        out |= family(parent)
+    return out
+
+
 def lang_of(path) -> Optional[str]:
     return EXT_TO_LANG.get(Path(str(path)).suffix.lower())
 
@@ -421,6 +440,27 @@ def all_commands(root: Path, kind: str) -> List[dict]:
         if cmd:
             out.append({"lang": lid, "command": cmd})
     return out
+
+
+def coverage() -> Dict[str, List[str]]:
+    """Which languages are detected, and which of those have rules.
+
+    The README claims a number. This is where that number comes from, so the claim can be
+    checked instead of remembered.
+    """
+    from . import audit, perf
+    detected = sorted({v for v in EXT_TO_LANG.values()})
+    own: set = set()
+    for row in audit.RULES:
+        if row[2] not in ("*", None):
+            own.add(row[2])
+    for table in (perf.LINE_RULES, perf.LOOP_RULES):
+        for row in table:
+            if row[2] not in ("*", None):
+                own.add(row[2])
+    scanned = sorted(l for l in detected if own & family(l))
+    return {"detected": detected, "with_rules": scanned,
+            "detected_only": [l for l in detected if l not in scanned]}
 
 
 def describe(lang: str) -> str:

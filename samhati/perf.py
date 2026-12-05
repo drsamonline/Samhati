@@ -235,7 +235,7 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
 
             skip_here = ignored.get(n) or set()
             for rule_id, severity, rule_lang, rx, message, fix, cost in LOOP_RULES:
-                if rule_lang != flang:
+                if rule_lang not in lang_mod.family(flang):
                     continue
                 if "*" in skip_here or rule_id in skip_here:
                     continue
@@ -262,7 +262,7 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
                     return out
 
             for rule_id, severity, rule_lang, rx, message, fix, cost in LINE_RULES:
-                if rule_lang not in ("*", flang):
+                if rule_lang != "*" and rule_lang not in lang_mod.family(flang):
                     continue
                 skip = ignored.get(n)
                 if skip and ("*" in skip or rule_id in skip):

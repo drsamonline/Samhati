@@ -217,7 +217,7 @@ samhati undo          # restores the previous bytes, or removes the file it crea
 Most coding agents are one language deep, dump raw logs at a model, and take their own
 word for whether the code is safe or fast. Samhati ships deterministic engines for each.
 
-### 1. It speaks 25 languages, not one
+### 1. It speaks 26 languages, not one
 
 `samhati/lang.py` is a registry, not a code path: extensions, project markers, and the
 test / lint / format / build command for each. `verify`, `fix`, `audit`, `perf` and the
@@ -232,6 +232,18 @@ Shell · SQL · HTML · CSS · Markdown
 A command is offered only if the tool is actually installed — `python3 -m pytest` is
 skipped when pytest is missing, and falls back to `unittest` rather than reporting a
 fake failure.
+
+**Detected is not the same as scanned for defects.** All 26 are detected, given commands
+and included in the repo map. The security and performance rules cover 10 of them:
+
+```
+Python · JavaScript · TypeScript · Rust · Go · Java · C · C++ · Ruby · PHP
+```
+
+TypeScript inherits the JavaScript rules and C++ inherits the C rules — a rule written for
+the base language applies to the superset. The other 16 are detected and navigated but not
+analysed, and `samhati.lang.coverage()` returns the exact list so the claim above is
+checked by a test rather than remembered.
 
 ```bash
 samhati doctor      # languages detected, and the command it would run for each
@@ -1142,7 +1154,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.17.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.18.0-py3-none-any.whl
 
 # or from source
 pip install --user .

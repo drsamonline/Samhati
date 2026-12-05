@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.18.0 — 2026-12-06
+
+The 26-language claim, checked.
+
+### Fixed — TypeScript had no rules
+
+`lang_of("a.ts")` returned `typescript`, and every rule was written for `javascript`, so
+**every JavaScript rule silently skipped every `.ts` and `.tsx` file**. In one estate that
+is 8 repositories, and it found nothing in any of them.
+
+`lang.family()` now maps a language to the languages whose rules apply to it: TypeScript
+inherits JavaScript, TSX inherits both, C++ inherits C. Rules are matched through the
+family, in both the security and the performance scanner.
+
+### Fixed — `innerHTML = ''` was XSS
+
+The literal guard was a regex lookahead, and `\s*` backtracks: given `= ''`, the engine
+gives back a space, the guard passes, and a constant string is reported as injection. It
+is now a code check on the raw line, inside the line loop — where `n` is the current line
+and not a leftover from the previous loop.
+
+### Fixed — the claim itself
+
+The README said 26 languages as though all 26 were analysed. They are all **detected**,
+given commands and included in the repo map; **10** have security and performance rules.
+`samhati.lang.coverage()` computes that list, and a test asserts the README matches it, so
+the number cannot drift from the code.
+
+### Measured on real repositories
+
+| Repo | Before this release | After |
+|---|---|---|
+| kinemorph (TypeScript) | 2 findings, both wrong | **1** finding, real |
+| TTB (JavaScript) | 11 | 11 |
+| HMS (Python + JS) | 129 | 134 — the extra are in `.ts` files never scanned before |
+
 ## 1.17.0 — 2026-12-06
 
 Three more repositories: Rust, TypeScript and C.

@@ -185,3 +185,95 @@ class TestBundles(unittest.TestCase):
             write(root, "app.js", "el.innerHTML = `${x}`;\n")
             files = {f.file for f in audit.scan(root)}
         self.assertIn("app.js", files)
+
+
+class TestLanguageFamilies(unittest.TestCase):
+    """TypeScript had zero rules: every JavaScript rule silently skipped every .ts file."""
+
+    def test_typescript_gets_the_javascript_rules(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.ts", "const f = eval(code);\n")
+            self.assertTrue([f for f in audit.scan(root) if f.rule == "js-eval"])
+
+    def test_tsx_gets_them_too(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.tsx", "return <div dangerouslySetInnerHTML={{__html: x}} />;\n")
+            self.assertTrue([f for f in audit.scan(root) if f.rule == "js-dangerously-set"])
+
+    def test_cpp_gets_the_c_rules(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.cpp", "strcpy(dst, src);\n")
+            self.assertTrue([f for f in audit.scan(root) if f.rule == "c-unsafe-string"])
+
+    def test_a_clean_typescript_file_stays_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.ts", "const x: number = 1;\n")
+            self.assertEqual(audit.scan(root), [])
+
+    def test_perf_rules_follow_the_family(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            # a loop's body on the same line is not "inside a loop" to a line scanner
+            write(root, "a.ts", "for (const x of xs) {\n  await go(x);\n}\n")
+            self.assertTrue([h for h in perf.scan(root) if h.rule == "js-await-loop"])
+
+
+class TestInnerHtmlLiteral(unittest.TestCase):
+    """kinemorph: `hostRef.current.innerHTML = ''` was reported as XSS."""
+
+    def test_an_empty_literal_is_not_xss(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.tsx", "hostRef.current.innerHTML = '';\n")
+            self.assertEqual([f for f in audit.scan(root) if f.rule == "js-innerhtml"], [])
+
+    def test_a_static_literal_is_not_xss(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.tsx", "host.innerHTML = 'Loading';\n")
+            self.assertEqual([f for f in audit.scan(root) if f.rule == "js-innerhtml"], [])
+
+    def test_a_variable_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.ts", "host.innerHTML = results\n")
+            self.assertEqual(len([f for f in audit.scan(root) if f.rule == "js-innerhtml"]), 1)
+
+    def test_a_template_with_interpolation_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.js", "el.innerHTML = `<b>${x}</b>`;\n")
+            self.assertEqual(len([f for f in audit.scan(root) if f.rule == "js-innerhtml"]), 1)
+
+    def test_the_check_reads_the_right_line_in_a_long_file(self):
+        """The guard was outside the line loop and read a stale line number."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            body = "\n".join(["const a = 1;"] * 40) + "\nhostRef.current.innerHTML = '';\n"
+            write(root, "a.tsx", body)
+            self.assertEqual([f for f in audit.scan(root) if f.rule == "js-innerhtml"], [])
+
+
+class TestLanguageClaim(unittest.TestCase):
+    """The README's language numbers must come from the code, not from memory."""
+
+    def test_the_readme_states_the_real_coverage(self):
+        from samhati import lang
+        coverage = lang.coverage()
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        self.assertIn("It speaks %d languages" % len(coverage["detected"]), readme)
+        self.assertIn("cover %d of them" % len(coverage["with_rules"]), readme)
+
+    def test_every_language_with_rules_is_listed_in_the_readme(self):
+        from samhati import lang
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        names = {"c": "C", "cpp": "C++", "go": "Go", "java": "Java",
+                 "javascript": "JavaScript", "php": "PHP", "python": "Python",
+                 "ruby": "Ruby", "rust": "Rust", "typescript": "TypeScript"}
+        block = readme.split("cover 10 of them:")[1].split("```")[1]
+        for lang_id in lang.coverage()["with_rules"]:
+            self.assertIn(names[lang_id], block, lang_id)

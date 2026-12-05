@@ -76,7 +76,9 @@ RULES = [
      "eval() executes arbitrary code", "Parse the data instead of evaluating it."),
     ("js-new-function", HIGH, "javascript", re.compile(r"new\s+Function\s*\("),
      "new Function is eval by another name", "Remove it."),
-    ("js-innerhtml", HIGH, "javascript", re.compile(r"\.innerHTML\s*=\s*(?!['\"`][^'\"`]*['\"`]\s*;?\s*$)"),
+    # The literal check is in code, not in a lookahead: `\s*` backtracks and lets the
+    # guard pass, so `innerHTML = ''` was reported as XSS.
+    ("js-innerhtml", HIGH, "javascript", re.compile(r"\.innerHTML\s*=\s*\S"),
      "innerHTML with a variable is XSS", "Use textContent, or sanitise with DOMPurify."),
     ("js-dangerously-set", HIGH, "javascript", re.compile(r"dangerouslySetInnerHTML"),
      "React raw HTML injection", "Sanitise the HTML before it reaches the component."),
@@ -312,7 +314,8 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
             # reporting in prose; `chmod 777` in a README is an example, not a defect.
             if is_doc and rule_id not in RAW_RULES:
                 continue
-            if rule_langs != "*" and rule_langs != flang:
+            # a rule written for JavaScript applies to TypeScript, and one for C to C++
+            if rule_langs != "*" and rule_langs not in lang_mod.family(flang):
                 continue
             if rule_id == "unpinned-dependency" and path.name not in (
                     "requirements.txt", "requirements-dev.txt", "package.json"):
@@ -332,6 +335,14 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
                 if rule_id == "secret-assignment":
                     value = m.group(1) if m.groups() else ""
                     if PLACEHOLDER.match(value.strip()) or entropy(value) < 2.5:
+                        continue
+                if rule_id == "js-innerhtml":
+                    # `innerHTML = ''` and `innerHTML = 'static'` are not XSS; a value is.
+                    # The check needs the raw line, because the string contents are blanked
+                    # for matching — and it needs to be inside this loop, where n is this n.
+                    raw = raw_lines[n - 1] if n - 1 < len(raw_lines) else line
+                    rest = re.sub(r"^.*?innerHTML\s*=\s*", "", raw, count=1).strip()
+                    if rest in ("", ";") or PLAIN_LITERAL.match(rest):
                         continue
                 shown = raw_lines[n - 1] if n - 1 < len(raw_lines) else line
                 findings.append(Finding(rule_id, severity, rel, n, message, fix, _mask(shown.strip())))
@@ -408,6 +419,9 @@ def _collapse_counts(findings: List[Finding]) -> List[Finding]:
     out.sort(key=lambda f: (f.file, f.line))
     return out
 
+
+#: a quoted string with no interpolation, and nothing after it but an optional semicolon
+PLAIN_LITERAL = re.compile(r"""(['"])(?:(?!\1).)*\1\s*;?\s*$""")
 
 FIXTURE = re.compile(r"(?:^|/)(?:tests?|spec|__tests__|fixtures?|testdata)/|(?:^|/)test_[^/]*$", re.I)
 
