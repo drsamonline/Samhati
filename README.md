@@ -388,6 +388,23 @@ next turn starts there rather than re-probing a free tier that is still resting.
 | A 401 moves on like a 429 | a bad key on a free route should not block the paid one |
 | Every route failing is an error | it says so and stops, rather than hanging |
 
+### Named colours
+
+`clone` extracts a palette. A hex is accurate and unhelpful, so the palette is named from
+the token set in [tokens-kit](https://github.com/drsamonline/tokens-kit):
+
+```
+## Palette
+
+- `#0072f5 (Geekblue)`
+- `#3fb950 (SuccessHover)`
+- `#ffffff (BgBase)`
+- `#1f2329 (Primary)`
+```
+
+Exact match first, then nearest within a stated distance, and **no name at all** when
+nothing is close — `#ff0000` stays `#ff0000`, because a wrong name is worse than none.
+
 ### Which routes exist, which are free, which are ready
 
 ```bash
@@ -1125,7 +1142,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.14.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.15.0-py3-none-any.whl
 
 # or from source
 pip install --user .

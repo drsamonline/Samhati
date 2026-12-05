@@ -99,6 +99,13 @@ package, so `pip install samhati` includes them.
   taken. Samhati's tool surface and single-process model already cover what they offer, and
   adding a workflow server would cost the zero-dependency guarantee.
 
+## Data taken from the estate
+
+- **tokens-kit** — https://github.com/drsamonline/tokens-kit. `samhati/data/colours.json` is
+  derived from its `tokens.source.json` (the Lobe UI token set, light mode): 77 hex values
+  with their token names. `samhati clone` uses it so a palette reads `#0072f5 (Geekblue)`
+  instead of a bare hex. Regenerate it from the source rather than editing it by hand.
+
 ## Design taken from elsewhere
 
 - **jcode** — https://github.com/1jehuang/jcode (MIT). The `command-risk` crate's design is

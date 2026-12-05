@@ -328,7 +328,9 @@ def render_design_md(cap: Capture, tokens: Dict[str, Any]) -> str:
              ""]
     if tokens["colors"]:
         rows += ["## Palette", ""]
-        rows += ["- `%s`" % c for c in tokens["colors"]]
+        from . import colours as colour_mod
+        # a name is easier to act on than a hex, and tokens-kit has 115 of them
+        rows += ["- `%s`" % colour_mod.describe(c) for c in tokens["colors"]]
         rows.append("")
     if tokens["fonts"]:
         rows += ["## Type", ""]

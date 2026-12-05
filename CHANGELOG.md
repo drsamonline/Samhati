@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.15.0 — 2026-12-05
+
+A fleet sweep, and one thing worth taking.
+
+### Added
+
+- **Named colours.** `samhati clone` reports `#0072f5 (Geekblue)` instead of a bare hex.
+  The table is derived from **tokens-kit** (the Lobe UI token set, light mode) and vendored
+  as `samhati/data/colours.json`; credited in `NOTICE`.
+- Exact match first, then nearest within 24/441 of the RGB diagonal, and **no name at all**
+  beyond that: a wrong name is worse than no name.
+
+### Swept and not taken
+
+211 repositories checked. `markdown-kit` solves streaming markdown rendering in JavaScript —
+the idea (render what is finished, hold what could still change) is already how the
+streaming loop behaves, and the code does not port. `search-kit` was already borrowed.
+`volumen`, `knowledge` and `TOOLWORKS` overlap with things Samhati does itself. Nothing
+else in the fleet is a coding-agent component.
+
+### Fixed
+
+- `diagnostics.compress` built a location string with `+=` inside a loop; it is one
+  expression now, which is the same output without the question.
+
 ## 1.14.0 — 2026-12-05
 
 Which routes exist, which are free, which are ready.

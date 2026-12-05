@@ -226,9 +226,9 @@ def compress(diags: Sequence[Diagnostic], limit: int = 25, context: int = 0,
     rows = [head, ""]
     for (file, code, msg), group in list(grouped.items())[:limit]:
         first = group[0]
-        loc = file or "?"
-        if first.line:
-            loc += ":%d" % first.line
+        # one expression, not a += in a loop: the same string, and the performance scan
+        # stops asking a question with no answer
+        loc = ("%s:%d" % (file, first.line)) if first.line and file else (file or "?")
         suffix = " (x%d)" % len(group) if len(group) > 1 else ""
         tag = ("[%s] " % code) if code else ""
         rows.append("- %s  %s%s%s" % (loc, tag, msg, suffix))
