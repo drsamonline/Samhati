@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.6.0 — 2026-12-05
+
+Pixel fidelity: rendered in a browser, compared by arithmetic.
+
+### Added
+
+- **`samhati pixels A --against B`** and a **`pixel_fidelity` tool** — render both pages in
+  headless Chromium, count the pixels that differ, and optionally write a diff image.
+- Tolerance of 16/255 per channel, because anti-aliasing and font hinting move single
+  channels even when nothing changed.
+
+### Design
+
+- A browser and Pillow are **optional**, detected and reported. Without them the structural
+  `fidelity` score still works, and the tool names the missing piece and its install
+  command rather than returning a number it did not measure.
+- The report ends by saying what pixels cannot tell you: a page can match to 99% and still
+  be unusable to a screen reader.
+
+### Fixed
+
+- The size comparison happened after both images were cropped to the overlap, so two
+  renders of different sizes always reported "same size".
+
 ## 1.5.0 — 2026-12-05
 
 Supply chain: what was committed, and what you ship.

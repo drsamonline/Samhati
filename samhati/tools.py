@@ -18,7 +18,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import audit as audit_mod
 from . import context, diagnostics, impact as impact_mod, lang, perf as perf_mod, risk
-from . import codemode, lsp as lsp_mod, problems, reverse as reverse_mod, webclone
+from . import codemode, lsp as lsp_mod, pixels as pixels_mod, problems
+from . import reverse as reverse_mod, webclone
 from .gates import DESTRUCTIVE, EXEC, READ, WRITE, Denied
 from .vendor import mask_cmd
 
@@ -571,6 +572,20 @@ def _code_mode(ctx: ToolContext, a: dict) -> str:
     return codemode.render(result)
 
 
+def _pixel_fidelity(ctx: ToolContext, a: dict) -> str:
+    """Render both pages in a headless browser and count the pixels that differ."""
+    original = a.get("original") or ""
+    rebuilt = a.get("rebuilt") or ""
+    if not original or not rebuilt:
+        return "ERROR: original and rebuilt are both required"
+    result = pixels_mod.compare_targets(
+        original, rebuilt, width=int(a.get("width") or 1280),
+        height=int(a.get("height") or 800), tolerance=int(a.get("tolerance") or 16))
+    ctx.session.event("pixel_fidelity", ok=result.get("ok"),
+                      match_pct=result.get("match_pct"))
+    return pixels_mod.render(result)
+
+
 def _lsp(ctx: ToolContext, a: dict) -> str:
     """Definitions, references and diagnostics from the project's language server."""
     action = (a.get("action") or "diagnostics").lower()
@@ -646,6 +661,11 @@ def default_tools(include_web: bool = True) -> List[Tool]:
              "as a short structured list instead of a wall of log. Use this instead of "
              "piping raw output through run_shell.",
              _obj({"kinds": {"type": "array", "items": S}, "limit": I, "context": I}), EXEC, _diagnose),
+        Tool("pixel_fidelity", "Render two pages in a headless browser and count the "
+             "pixels that differ. Use after clone_site to prove the rebuild looks like the "
+             "original. Needs a browser and Pillow; says which is missing if not.",
+             _obj({"original": S, "rebuilt": S, "width": I, "height": I, "tolerance": I},
+                  ["original", "rebuilt"]), EXEC, _pixel_fidelity),
         Tool("code_mode", "Run one small program that calls the read-only tools, instead of "
              "one tool call per item. Python subset: loops, ifs, comprehensions, f-strings. "
              "No imports, no files, no network. Write-only tools are not available here.",

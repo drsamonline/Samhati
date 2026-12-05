@@ -66,5 +66,16 @@ print('  sbom:', len(bom['components']), 'components')"
 )
 
 "$PY_BIN" -m samhati doctor --json --no-probe > /dev/null && say "doctor: runs with no key"
+
+# pixel fidelity needs a browser and Pillow; both are optional, so report rather than fail
+"$PY_BIN" - <<'PY2'
+from samhati import pixels
+info = pixels.available()
+if info["ok"]:
+    print("  pixels: available (%s + Pillow)" % info["browser"].rsplit("/", 1)[-1])
+else:
+    print("  pixels: unavailable here — %s"
+          % ", ".join(m["what"] for m in info["missing"]))
+PY2
 "$PY_BIN" -m samhati --version | sed 's/^/  /'
 echo "all checks passed"

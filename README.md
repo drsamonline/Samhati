@@ -318,6 +318,39 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Pixels, when structure is not enough
+
+`fidelity` compares text, palette and structure without a browser. That answers "is this
+the same page" and cannot answer "does it look the same". This renders both and counts.
+
+```bash
+samhati pixels site/index.html --against https://example.com --diff diff.png
+```
+
+```
+1280×800 — 99.80% of pixels match (tolerance 16/255)
+  differing pixels: 2031 of 1024000   mean channel delta: 0.05
+  diff image: diff.png
+  This measures pixels. A page can match to 99% and still be unusable to a screen reader.
+```
+
+| Piece | Needed for | If missing |
+|---|---|---|
+| headless Chromium | rendering | `samhati pixels` names it and the install command |
+| Pillow | decoding the PNGs | same |
+
+Neither is a runtime dependency. Without them the structural score still works, and the
+tool says which piece is absent instead of returning a number it did not measure.
+
+Two details that decide whether the number means anything:
+
+| | |
+|---|---|
+| Tolerance 16/255 per channel | anti-aliasing and font hinting move single channels even when nothing changed |
+| Size measured before cropping | two renders of different sizes are compared over the overlap, and the report says so |
+
+---
+
 ## Supply chain: what was committed, and what you ship
 
 Two questions the working tree cannot answer.
@@ -840,6 +873,7 @@ samhati lsp [FILE]         definitions, references, diagnostics from a language 
 samhati code 'PROGRAM'     one program calling the read-only tools, instead of N calls
 samhati history            secrets ever committed, not just present today
 samhati sbom [--json]      components from the dependency manifests
+samhati pixels A --against B   render both, count the pixels that differ
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -897,7 +931,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.5.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.6.0-py3-none-any.whl
 
 # or from source
 pip install --user .

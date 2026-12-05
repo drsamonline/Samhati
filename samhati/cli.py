@@ -570,6 +570,25 @@ def _cost_line(summary: Dict[str, Any]) -> str:
     return "%s  %s" % (tokens, money)
 
 
+def cmd_pixels(args: argparse.Namespace) -> int:
+    from . import pixels as px
+    if not args.against:
+        info = px.available()
+        if info["ok"]:
+            print("pixel comparison is available")
+            print("  browser: %s" % info["browser"])
+            print("  Pillow:  yes")
+        else:
+            print(px.render({"ok": False, "error": "not available",
+                             "missing": info["missing"]}))
+        return 0 if info["ok"] else 1
+    result = px.compare_targets(args.target, args.against, width=args.width,
+                                height=args.height, tolerance=args.tolerance,
+                                diff_out=Path(args.diff) if args.diff else None)
+    print(px.to_json(result) if args.json else px.render(result))
+    return 0 if result.get("ok") else 1
+
+
 def cmd_sbom(args: argparse.Namespace) -> int:
     from . import sbom as sbom_mod
     import samhati
@@ -984,6 +1003,16 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--allow-local", action="store_true")
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
+
+    px = sub.add_parser("pixels", help="render two pages and count the pixels that differ")
+    px.add_argument("target")
+    px.add_argument("--against", default=None, help="the other page or file to compare")
+    px.add_argument("--width", type=int, default=1280)
+    px.add_argument("--height", type=int, default=800)
+    px.add_argument("--tolerance", type=int, default=16, help="0-255 per channel")
+    px.add_argument("--diff", default=None, help="write a diff image here")
+    px.add_argument("--json", action="store_true")
+    px.set_defaults(func=cmd_pixels)
 
     sb = sub.add_parser("sbom", help="components from the dependency manifests")
     sb.add_argument("--json", action="store_true", help="CycloneDX 1.5 JSON")
