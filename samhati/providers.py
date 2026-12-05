@@ -706,6 +706,79 @@ def build(spec: Dict[str, Any], model: Optional[str] = None, timeout: int = 120)
     return OpenAICompat(spec, model, timeout)
 
 
+class Chain:
+    """Several routes, tried in order. Free first, paid as the fallback.
+
+    The point is that a free tier's rate limit should not end the run — but nothing is
+    tried that you did not list, and the run says which route answered. The choice is
+    sticky: once a route works, the next turn starts there instead of re-probing a free
+    tier that is still resting.
+    """
+
+    supports_stream = False
+
+    def __init__(self, providers: List[Provider], on_switch=None):
+        if not providers:
+            raise ProviderError("a chain needs at least one route")
+        self.providers = providers
+        self.current = 0
+        self.on_switch = on_switch
+        self.tried: List[Dict[str, Any]] = []
+
+    @property
+    def id(self) -> str:
+        return self.providers[self.current].id
+
+    @property
+    def model(self) -> str:
+        return self.providers[self.current].model
+
+    @property
+    def spec(self) -> Dict[str, Any]:
+        return self.providers[self.current].spec
+
+    @property
+    def calls(self) -> int:
+        return sum(getattr(p, "calls", 0) for p in self.providers)
+
+    def chat(self, messages, tools=None, max_tokens=4096, temperature=0.2,
+             attempts: int = 3) -> Dict[str, Any]:
+        last: Optional[Exception] = None
+        order = list(range(self.current, len(self.providers))) + \
+            list(range(0, self.current))
+        for index in order:
+            provider = self.providers[index]
+            try:
+                result = provider.chat(messages, tools, max_tokens, temperature,
+                                       attempts=attempts)
+            except ProviderError as e:
+                # A 401 is a bad key, not a busy route: moving on is right, but say so.
+                self.tried.append({"route": provider.id, "ok": False,
+                                   "why": str(e)[:120]})
+                last = e
+                continue
+            if index != self.current:
+                if self.on_switch:
+                    self.on_switch(self.providers[self.current].id, provider.id)
+                self.current = index
+            self.tried.append({"route": provider.id, "ok": True})
+            result["route"] = provider.id
+            return result
+        raise last or ProviderError("no route in the chain answered")
+
+    def stream(self, messages, tools=None, max_tokens=4096, temperature=0.2):
+        result = self.chat(messages, tools, max_tokens, temperature)
+        if result.get("text"):
+            yield {"type": "text", "text": result["text"]}
+        yield {"type": "done", "result": result}
+
+
+def build_chain(specs: List[Dict[str, Any]], model: Optional[str] = None,
+                on_switch=None) -> Chain:
+    built = [build(spec, model if model not in (None, "auto") else None) for spec in specs]
+    return Chain(built, on_switch=on_switch)
+
+
 class MockProvider(Provider):
     """A provider that answers from a script. Used by the test suite, and by
     `samhati doctor` when you want to prove the loop without spending a token."""

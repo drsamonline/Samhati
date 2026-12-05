@@ -322,7 +322,7 @@ def resume(agent: "Agent", state: Dict[str, Any], task: str) -> Dict[str, Any]:
 
 def build(cfg: Optional[Dict[str, Any]] = None, root: Optional[Path] = None,
           provider_id: Optional[str] = None, model: Optional[str] = None,
-          interactive: bool = False, on_event=None) -> Agent:
+          interactive: bool = False, on_event=None, provider=None) -> Agent:
     """Assemble an agent from config, environment and the filesystem. No key required
     to construct one; a key is required to run it against a real provider."""
     cfg = cfg or config_mod.load()
@@ -331,14 +331,17 @@ def build(cfg: Optional[Dict[str, Any]] = None, root: Optional[Path] = None,
         cfg = dict(cfg)
         cfg["provider"] = provider_id
     spec = config_mod.resolve(cfg, specs)
-    if spec is None:
+    if spec is None and provider is None:
         raise RuntimeError(
             "No provider found. Samhati looked for a running sui gateway, a local Ollama, and these "
             "environment variables: %s. Set one, or run `samhati setup`."
             % ", ".join(sorted({s["key_env"] for s in config_mod.KEY_PROVIDERS if s.get("key_env")})))
     from . import providers
-    prov = providers.build(spec, model if model and model != "auto" else cfg.get("model")
-                           if cfg.get("model") not in (None, "auto") else None)
+    if provider is not None:
+        prov = provider                      # a chain, or anything else already built
+    else:
+        prov = providers.build(spec, model if model and model != "auto" else cfg.get("model")
+                               if cfg.get("model") not in (None, "auto") else None)
     gate = gates.Gate(cfg.get("permissions"),
                       prompter=gates.cli_prompter if interactive else None,
                       deny_paths=cfg.get("deny_paths"))

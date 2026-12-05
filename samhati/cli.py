@@ -153,6 +153,30 @@ def _run_fixes(todo, cfg, assume_yes: bool = False) -> int:
     return 1 if failed else 0
 
 
+def _build_chain(cfg, args, interactive):
+    """Several routes tried in order: free first, paid as the fallback."""
+    from . import agent as agent_mod, providers as providers_mod
+    specs = config_mod.provider_specs(cfg)
+    wanted = [name.strip() for name in args.route.split(",") if name.strip()]
+    resolved = [config_mod.resolve(dict(cfg, provider=name), specs) for name in wanted]
+    chain_specs = [spec for spec in resolved if spec]
+    if not chain_specs:
+        print("none of those routes are configured: %s" % ", ".join(wanted),
+              file=sys.stderr)
+        print("`samhati doctor` shows what is available.", file=sys.stderr)
+        return None
+    missing = [n for n in wanted if not any(s.get("id") == n for s in chain_specs)]
+    if missing:
+        print("not configured, skipping: %s" % ", ".join(missing), file=sys.stderr)
+    chain = providers_mod.build_chain(
+        chain_specs, args.model,
+        on_switch=None if args.json else (lambda a, b: print(
+            "route switched: %s -> %s" % (a, b), file=sys.stderr)))
+    print("routes: %s" % " -> ".join(spec["id"] for spec in chain_specs), file=sys.stderr)
+    return agent_mod.build(cfg, root=Path.cwd(), provider=chain, interactive=interactive,
+                           on_event=None if args.json else _print_event)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from . import agent as agent_mod
     cfg = config_mod.load()
@@ -165,9 +189,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.stream is None:
         args.stream = gates._tty()
     try:
-        ag = agent_mod.build(cfg, root=Path.cwd(), provider_id=args.provider, model=args.model,
-                             interactive=interactive,
-                             on_event=None if args.json else _print_event)
+        if getattr(args, "route", None):
+            ag = _build_chain(cfg, args, interactive)
+            if ag is None:
+                return 2
+        else:
+            ag = agent_mod.build(cfg, root=Path.cwd(), provider_id=args.provider,
+                                 model=args.model, interactive=interactive,
+                                 on_event=None if args.json else _print_event)
         ag.stream = bool(args.stream) and not args.json and ag.provider.supports_stream
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
@@ -845,7 +874,6 @@ def cmd_resume(args: argparse.Namespace) -> int:
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 2
-    ag.stream = gates_mod._tty() and ag.provider.supports_stream
     if not args.json:
         print("resuming %s  (%s, %s)" % (state.get("session"), state.get("status"),
                                          state.get("task", "")[:60]))
@@ -950,6 +978,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--stream", dest="stream", action="store_true", default=None,
                    help="print tokens as they arrive (default: on when interactive)")
     r.add_argument("--no-stream", dest="stream", action="store_false")
+    r.add_argument("--route", default=None,
+                   help="comma-separated providers tried in order, e.g. sui,openai")
     r.add_argument("--context", type=int, default=None,
                    help="token budget for the whole transcript (free routes are often 8000)")
     r.add_argument("--continue", dest="resume", action="store_true",

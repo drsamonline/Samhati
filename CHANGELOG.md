@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.13.0 — 2026-12-05
+
+Free first, paid as the fallback.
+
+### Added
+
+- **`--route a,b,c`** — several providers tried in order. A rate-limited free tier falls
+  through to the next instead of ending the run.
+- **Sticky selection**: once a route answers, the next turn starts there rather than
+  re-probing a free tier that is still resting.
+- **A switch is announced on stderr** while it happens, not discovered on a bill.
+- A 401 moves on like a 429: a bad key on a free route does not block the paid one.
+
+### The limit that makes it safe
+
+Only routes you listed are ever tried. The list is the whole budget of trust — nothing
+unlisted is spent, and every route failing is an error rather than a hang.
+
 ## 1.12.0 — 2026-12-05
 
 Small windows, limited quota.

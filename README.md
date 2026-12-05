@@ -366,6 +366,28 @@ samhati run "fix the test" --context 8000 --yes
 A loop is not progress, and on a free tier it is also someone's quota. The guard fires on
 the third identical call, not the second — retrying a flaky read once is reasonable.
 
+### Free first, paid as the fallback
+
+```bash
+samhati run "fix the test" --route sui,openai --yes
+```
+
+```
+routes: sui -> openai
+route switched: sui -> openai
+```
+
+Each route is tried in the order you gave. A rate-limited free tier falls through to the
+next one instead of ending the run, and the choice is **sticky**: once a route answers, the
+next turn starts there rather than re-probing a free tier that is still resting.
+
+| Rule | Why |
+|---|---|
+| Only routes you listed are tried | the list is the whole budget of trust — nothing unlisted is ever spent |
+| A switch is announced on stderr | you find out you are on the paid route while it happens, not on the bill |
+| A 401 moves on like a 429 | a bad key on a free route should not block the paid one |
+| Every route failing is an error | it says so and stops, rather than hanging |
+
 ---
 
 ## Acknowledging what you already know
@@ -993,7 +1015,7 @@ Full list in [NOTICE](NOTICE).
 ```
 samhati                    set up if needed, then chat
 samhati run "task"         one bounded run     [--yes] [--steps N] [--json] [--stream]
-                                               [--context N] [--continue]
+                                               [--context N] [--route a,b] [--continue]
 samhati chat               interactive session
 samhati doctor             what is installed, what is missing  [--fix] [--json] [--only-problems]
 samhati setup              write a config, pick a route
@@ -1088,7 +1110,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.12.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.13.0-py3-none-any.whl
 
 # or from source
 pip install --user .
