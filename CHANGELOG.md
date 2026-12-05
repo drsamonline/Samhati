@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.9.0 — 2026-12-05
+
+A dogfooding pass: running every engine on Samhati itself, and fixing what it found.
+
+### Fixed — five false positives, all of the same kind
+
+| Rule | Was flagging | Now |
+|---|---|---|
+| `py-open-no-with` | `def open(self)` and `self.open(path)` | needs `(?<![\w.])(?<!def )` — a method named `open` is not the builtin |
+| `py-weak-hash` | `hashlib.md5` used as a file fingerprint | only fires where the line is about a credential |
+| `py-append` | every `.append` in every loop | **removed** — appending is amortised O(1), not a smell |
+| `py-import-in-function` | every import inside a function | **removed** — that is the optional-dependency idiom |
+| `nested-loop` | every nested loop, as MEDIUM | LOW: it asks a question about code that is usually fine |
+
+### Fixed — matching inside strings
+
+`perf` matched rule patterns against the raw line, so a rule's own message, or a README
+example, counted as an offence. Matching now runs against code with string contents
+blanked, except for the rules that exist to read strings (SQL) and the one that detects a
+string being concatenated. Documentation is skipped entirely.
+
+### Added
+
+- **Inline suppression in `perf`**, with the same semantics as the security scanner:
+  `# samhati:ignore <rule>` covers the next code line.
+- **`doctor` reports the optional capabilities** — language servers, pixel fidelity,
+  plugins — with an install command for each, instead of leaving you to discover their
+  absence at the moment you need them.
+- `pylsp`, `pyright` and `basedpyright` map to their pip packages, so the fix is
+  `pip install python-lsp-server` and not a guess at a distro package.
+
+### The result on our own code
+
+| | before | after |
+|---|---|---|
+| `audit` source findings | 1 | 0 |
+| `perf` smells | 302 | 22 |
+| `perf` medium or above | 37 | 0 |
+
+One real finding survived and was fixed: `re.compile` inside a per-file loop in
+`impact.py`, now compiled once per language and cached.
+
 ## 1.8.0 — 2026-12-05
 
 A skill set you can reproduce.

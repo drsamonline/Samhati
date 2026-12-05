@@ -58,9 +58,6 @@ LOOP_RULES = [
     ("py-in-list", HIGH, "python", re.compile(r"\bin\s+([A-Za-z_]\w*)\b"),
      "Membership test against a list inside a loop",
      "Use a set (or dict) for the container.", "O(n²) → O(n)"),
-    ("py-append", LOW, "python", re.compile(r"\.append\s*\("),
-     "Append in a loop — usually a comprehension",
-     "Consider a list comprehension.", "readability"),
     ("py-json-loads", LOW, "python", re.compile(r"json\.loads\s*\("),
      "Parsing JSON inside a loop — usually fine, quadratic if the payload is large",
      "Parse once outside the loop, or stream with ijson.", "avoidable work"),
@@ -104,11 +101,15 @@ LOOP_RULES = [
      "Cache the length in a local.", "O(n²) → O(n)"),
 ]
 
+# A builtin name can also be a method name: `def open(self, path)` and `self.open(x)` are
+# not the builtin. Every rule that matches a bare builtin needs (?<![\w.]) and (?<!def ),
+# which is why this appears on each of them rather than in a helper — a regex cannot call
+# one.
 LINE_RULES = [
     ("py-range-len", LOW, "python", re.compile(r"range\s*\(\s*len\s*\("),
      "range(len(x)) is usually enumerate",
      "for i, item in enumerate(x):", "readability"),
-    ("py-open-no-with", MEDIUM, "*", re.compile(r"^(?!\s*with\b)[^#\n]*?\bopen\s*\("),
+    ("py-open-no-with", MEDIUM, "*", re.compile(r"^(?!\s*with\b)[^#\n]*?(?<![\w.])(?<!def )open\s*\("),
      "open() without a context manager can leak the handle",
      "Use `with open(...) as f:`.", "resource leak"),
     ("py-bare-except", LOW, "python", re.compile(r"^\s*except\s*:"),
@@ -120,10 +121,60 @@ LINE_RULES = [
     ("sql-select-star", LOW, "*", re.compile(r"(?i)\bSELECT\s+\*\s+FROM\b"),
      "SELECT * reads columns you do not need",
      "Name the columns.", "I/O + memory"),
-    ("py-import-in-function", LOW, "python", re.compile(r"^\s{4,}(?:import|from)\s+\w+"),
-     "Import inside a function body — intentional for lazy loading, otherwise move it up",
-     "Move it to module level unless it is deliberately lazy.", "repeated lookup"),
+    # An import inside a function is a deliberate pattern (lazy loading, optional
+    # dependencies). Reporting it as a performance smell trains people to ignore the tool,
+    # which is worse than not reporting it.
 ]
+
+# Rules that exist to read string content — SQL lives in strings, so blanking them would
+# make the rule useless. Everything else looks at code, not at the words in it.
+STRING_OK_RULES = {"sql-select-star", "sql-concat", "sql-fstring", "py-string-concat"}
+
+
+IGNORE = re.compile(r"samhati:ignore(?:\s+([\w\-, ]+))?")
+
+
+def _suppressions(lines: List[str]) -> dict:
+    """`# samhati:ignore <rule>` covers the next code line, comments and blanks skipped."""
+    ignored: dict = {}
+    pending = None
+    for number, raw in enumerate(lines, 1):
+        match = IGNORE.search(raw)
+        if match:
+            names = {n.strip() for n in (match.group(1) or "").replace(" ", ",").split(",")
+                     if n.strip()}
+            pending = names or {"*"}
+            continue
+        stripped = raw.strip()
+        if pending is not None and stripped and not stripped.startswith(("#", "//", "*")):
+            ignored[number] = pending
+            pending = None
+    return ignored
+
+
+def _blank_strings(text: str, suffix: str) -> str:
+    """Replace the contents of string literals with spaces, keeping line numbers."""
+    if suffix in (".py", ".pyw"):
+        import io
+        import tokenize
+        try:
+            pieces, last = [], 0
+            for token in tokenize.generate_tokens(io.StringIO(text).readline):
+                if token.type in (tokenize.STRING, tokenize.COMMENT):
+                    start, end = token.start, token.end
+                    lines = text.splitlines(keepends=True)
+                    if start[0] == end[0]:
+                        offset = sum(len(l) for l in lines[:start[0] - 1]) + start[1]
+                        pieces.append(text[last:offset])
+                        pieces.append(" " * (end[1] - start[1]))
+                        last = offset + (end[1] - start[1])
+            pieces.append(text[last:])
+            return "".join(pieces)
+        except Exception:                                  # noqa: BLE001
+            return text
+    return re.sub(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')',
+                  lambda m: " " * len(m.group(0)), text)
+
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", "dist", "build", "target",
              ".venv", "venv", "vendor", "Pods", ".next", "coverage"}
@@ -149,18 +200,29 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
         flang = lang_mod.lang_of(path)
         if not flang or (want and flang not in want):
             continue
+        # Documentation is not code. A README showing a bad example is teaching, not
+        # offending — reporting it teaches people to ignore the report.
+        if path.suffix.lower() in (".md", ".mdx", ".rst", ".txt"):
+            continue
         try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            raw = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        rel = rel_posix(path, root)
-        if len(lines) > 8000:
+        if len(raw.splitlines()) > 8000:
             continue
+        rel = rel_posix(path, root)
+        lines = raw.splitlines()
+        # A rule's own message string is not an offence. Matching is done against code
+        # with the string contents blanked, except for the rules that read strings.
+        code_lines = _blank_strings(raw, path.suffix.lower()).splitlines()
 
         loop_stack: List[int] = []
         list_names = set()
         reported: set = set()
+        ignored = _suppressions(lines)
         for n, line in enumerate(lines, 1):
+            # `line` is what we quote back; `code` is what we match, with strings blanked.
+            code = code_lines[n - 1] if n - 1 < len(code_lines) else line
             if not line.strip() or line.lstrip().startswith(("#", "//", "*", "/*")):
                 continue
             ind = _indent(line)
@@ -171,10 +233,14 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
             for name in re.findall(r"^\s*([A-Za-z_]\w*)\s*=\s*(?:list\(|\[)", line):
                 list_names.add(name)
 
+            skip_here = ignored.get(n) or set()
             for rule_id, severity, rule_lang, rx, message, fix, cost in LOOP_RULES:
                 if rule_lang != flang:
                     continue
-                m = rx.search(line)
+                if "*" in skip_here or rule_id in skip_here:
+                    continue
+                # a rule that detects the *presence* of a string needs to see it
+                m = rx.search(line if rule_id in STRING_OK_RULES else code)
                 if not m:
                     continue
                 if not in_loop or RANK.get(severity, 0) < threshold:
@@ -198,16 +264,20 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
             for rule_id, severity, rule_lang, rx, message, fix, cost in LINE_RULES:
                 if rule_lang not in ("*", flang):
                     continue
-                if RANK.get(severity, 0) >= threshold and rx.search(line):
+                skip = ignored.get(n)
+                if skip and ("*" in skip or rule_id in skip):
+                    continue
+                target = line if rule_id in STRING_OK_RULES else code
+                if RANK.get(severity, 0) >= threshold and rx.search(target):
                     out.append(Smell(rule_id, severity, rel, n, message, fix, line.strip(), cost))
                     if len(out) >= limit:
                         return out
 
-            if LOOP_START.search(line):
+            if LOOP_START.search(code):
                 loop_stack.append(ind)
                 if (len(loop_stack) >= 2 and "nested-loop" not in reported
                         and RANK.get(MEDIUM, 0) >= threshold):
-                    out.append(Smell("nested-loop", MEDIUM, rel, n,
+                    out.append(Smell("nested-loop", LOW, rel, n,
                                      "Nested loop — check whether the inner one can be a lookup",
                                      "Build a dict/set from the inner collection once.",
                                      line.strip(), "O(n²) or worse"))

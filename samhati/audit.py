@@ -58,7 +58,11 @@ RULES = [
      "Pass a list of arguments and keep shell=False."),
     ("py-os-system", HIGH, "python", re.compile(r"\bos\.(?:system|popen)\s*\("),
      "os.system runs through a shell", "Use subprocess.run([...]) with a list."),
-    ("py-weak-hash", MEDIUM, "python", re.compile(r"hashlib\.(?:md5|sha1)\s*\("),
+    # MD5 as a file fingerprint is fine and standard (md5sum). It is broken *for
+    # credentials*, so the rule only fires where the line is about one.
+    ("py-weak-hash", MEDIUM, "python",
+     re.compile(r"(?i)(?:passw|secret|token|auth|sign|hmac|salt).*hashlib\.(?:md5|sha1)\s*\("
+                r"|hashlib\.(?:md5|sha1)\s*\([^)]*(?:passw|secret|token)"),
      "MD5/SHA-1 are broken for security use", "Use sha256 or a password KDF (scrypt, argon2)."),
     ("py-tls-verify-off", HIGH, "python",
      re.compile(r"(?:requests|httpx|urllib|Session|session|client|Client)[^\n]*verify\s*=\s*False"),

@@ -170,6 +170,10 @@ PYTHON_MODULES = {
     "build": ("build", "python-build"),
     "setuptools": ("setuptools", "setuptools"),
     "pip": ("pip", "pip"),
+    # language servers are pip packages, not distro ones
+    "pylsp": ("python-lsp-server", "the pylsp language server"),
+    "pyright": ("pyright", "the pyright language server"),
+    "basedpyright": ("basedpyright", "the basedpyright language server"),
 }
 
 NPM_BINS = {
@@ -407,6 +411,57 @@ def check_config(cfg: Dict[str, Any]) -> List[Check]:
     return out
 
 
+def check_capabilities(root: Path, cfg: Dict[str, Any]) -> List[Check]:
+    """The optional pieces: present or not, named rather than assumed."""
+    out: List[Check] = []
+    try:
+        from . import lsp
+        found = {k: v for k, v in lsp.installed().items() if v}
+        if found:
+            out.append(Check("cap-lsp", "language servers", OK,
+                             "%d available: %s" % (len(found),
+                                                   ", ".join(sorted(found.values())[:3])),
+                             None, "capabilities"))
+        else:
+            out.append(Check("cap-lsp", "language servers", OPTIONAL,
+                             "none installed — `samhati lsp` says so rather than guessing",
+                             _fixes_for("pylsp")[:1], "capabilities"))
+    except Exception as e:                                  # noqa: BLE001
+        out.append(Check("cap-lsp", "language servers", DEGRADED, str(e)[:80],
+                         None, "capabilities"))
+    try:
+        from . import pixels
+        info = pixels.available()
+        if info["ok"]:
+            out.append(Check("cap-pixels", "pixel fidelity", OK,
+                             "%s + Pillow" % Path(info["browser"]).name,
+                             None, "capabilities"))
+        else:
+            out.append(Check("cap-pixels", "pixel fidelity", OPTIONAL,
+                             "unavailable: %s" % ", ".join(m["what"] for m in info["missing"]),
+                             [Fix(m["what"], m["fix"], "manual") for m in info["missing"]],
+                             "capabilities"))
+    except Exception as e:                                  # noqa: BLE001
+        out.append(Check("cap-pixels", "pixel fidelity", DEGRADED, str(e)[:80],
+                         None, "capabilities"))
+    try:
+        from . import plugins
+        found = plugins.discover()
+        enabled = set(plugins.enabled_names(cfg))
+        if found:
+            out.append(Check("cap-plugins", "plugins", OK,
+                             "%d installed, %d enabled" % (len(found), len(enabled)),
+                             None, "capabilities"))
+        else:
+            out.append(Check("cap-plugins", "plugins", OPTIONAL,
+                             "none — `samhati plugins new <name>` scaffolds one",
+                             None, "capabilities"))
+    except Exception as e:                                  # noqa: BLE001
+        out.append(Check("cap-plugins", "plugins", DEGRADED, str(e)[:80],
+                         None, "capabilities"))
+    return out
+
+
 def run(root: Optional[Path] = None, cfg: Optional[Dict[str, Any]] = None,
         probe: bool = True) -> List[Check]:
     from . import config as config_mod
@@ -415,7 +470,7 @@ def run(root: Optional[Path] = None, cfg: Optional[Dict[str, Any]] = None,
     checks: List[Check] = []
     for group in (check_python(), check_environment(root), check_config(cfg),
                   check_providers(cfg, probe=probe), check_toolchain(root),
-                  check_reverse_tools()):
+                  check_capabilities(root, cfg), check_reverse_tools()):
         checks.extend(group)
     return checks
 
@@ -435,7 +490,7 @@ def render(checks: Sequence[Check], only_problems: bool = False) -> str:
     groups: Dict[str, List[Check]] = {}
     for c in checks:
         groups.setdefault(c.group, []).append(c)
-    for group in ("general", "providers", "project", "reverse"):
+    for group in ("general", "providers", "project", "capabilities", "reverse"):
         if group not in groups:
             continue
         items = groups[group]

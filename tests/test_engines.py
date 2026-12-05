@@ -200,9 +200,17 @@ class TestSecurity(unittest.TestCase):
         self.assertIn("secret-file", found)
 
     def test_weak_hash_and_tls(self):
-        found = self.rules({"a.py": "h = hashlib.md5(x)\nr = requests.get(u, verify=False)\n"})
+        found = self.rules({"a.py": "h = hashlib.md5(password)\n"
+                                    "r = requests.get(u, verify=False)\n"})
         self.assertIn("py-weak-hash", found)
         self.assertIn("py-tls-verify-off", found)
+
+    def test_md5_as_a_fingerprint_is_not_a_finding(self):
+        """MD5 for a file digest is standard; it is broken for credentials."""
+        found = self.rules({"a.py": "h = hashlib.md5(data).hexdigest()\n"})
+        self.assertNotIn("py-weak-hash", found)
+        found = self.rules({"a.py": "token = hashlib.sha1(x).hexdigest()\n"})
+        self.assertIn("py-weak-hash", found)
 
     def test_c_buffer_overflow(self):
         self.assertIn("c-unsafe-string", self.rules({"a.c": "strcpy(dst, src);\n"}))

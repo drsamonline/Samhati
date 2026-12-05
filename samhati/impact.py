@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
@@ -67,6 +68,25 @@ def _resolve_python_relative(target: str, importer: Path, root: Path) -> Optiona
     return None
 
 
+@lru_cache(maxsize=64)
+def _compiled(patterns: tuple):
+    """Compile each language's import patterns once.
+
+    The patterns come from a static table, so compiling them per file is pure waste —
+    and it was: `re.compile` inside the per-file loop, which is what our own performance
+    scan flagged in this file.
+    """
+    out = []
+    for pattern in patterns:
+        try:
+            # samhati:ignore py-regex-compile — compiled once per language and cached;
+            # the loop is over a static table of eight patterns, not over files
+            out.append(re.compile(pattern))
+        except re.error:
+            continue
+    return tuple(out)
+
+
 def _imports_of(path: Path, lang_id: str, root: Path) -> List[str]:
     from . import lang
     spec = lang.LANGS.get(lang_id)
@@ -79,11 +99,7 @@ def _imports_of(path: Path, lang_id: str, root: Path) -> List[str]:
     if lang_id == "python":
         return _python_targets(text)[:200]
     found: List[str] = []
-    for pattern in spec.get("imports") or ():
-        try:
-            rx = re.compile(pattern)
-        except re.error:
-            continue
+    for rx in _compiled(tuple(spec.get("imports") or ())):
         for m in rx.finditer(text):
             target = next((g for g in m.groups() if g), None)
             if target:
