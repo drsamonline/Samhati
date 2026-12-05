@@ -12,6 +12,8 @@ say() { printf '  %s\n' "$*"; }
 
 echo "checks:"
 
+"$PY_BIN" scripts/stdlib_only.py | sed 's/^/  /' 
+
 "$PY_BIN" -m samhati audit --min-severity high | grep -q "0 high" \
   && say "audit: clean in source"
 "$PY_BIN" -m samhati perf --min-severity high | grep -qE "0 high|no performance smells" \

@@ -104,7 +104,13 @@ def compare(a: Path, b: Path, tolerance: int = TOLERANCE,
     if not pillow():
         return {"ok": False, "error": "Pillow is not installed",
                 "fix": "pip install --user pillow"}
-    from PIL import Image, ImageChops
+    try:
+        # Optional by design: `pillow()` says it is importable, and this says it again at
+        # the point of use, because a broken install passes the first check.
+        from PIL import Image, ImageChops
+    except ImportError:
+        return {"ok": False, "error": "Pillow could not be imported",
+                "fix": "pip install --user pillow"}
     try:
         left = Image.open(a).convert("RGB")
         right = Image.open(b).convert("RGB")
