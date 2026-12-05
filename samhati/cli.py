@@ -59,6 +59,62 @@ def _short(v: Any) -> str:
 
 
 # ---------------------------------------------------------------------------
+FREE_TIER = {
+    "sui": "local gateway, free tiers verified before use",
+    "ollama": "local models, no account",
+    "llamacpp": "local models, no account",
+    "groq": "free tier with a key",
+    "gemini": "free tier with a key",
+    "cerebras": "free tier with a key",
+    "openrouter": "free models on some routes",
+}
+
+SIGNUP = {
+    "groq": "console.groq.com", "gemini": "aistudio.google.com/apikey",
+    "openrouter": "openrouter.ai/keys", "cerebras": "cloud.cerebras.ai",
+    "openai": "platform.openai.com/api-keys", "anthropic": "console.anthropic.com",
+    "deepseek": "platform.deepseek.com", "mistral": "console.mistral.ai",
+    "together": "api.together.xyz", "xai": "console.x.ai",
+}
+
+
+def cmd_providers(args: argparse.Namespace) -> int:
+    cfg = config_mod.load()
+    specs = config_mod.provider_specs(cfg)
+    rows = []
+    for spec in specs:
+        pid = spec.get("id", "")
+        keyed = bool(spec.get("api_key"))
+        local = pid in ("sui", "ollama", "llamacpp")
+        rows.append({
+            "id": pid, "kind": spec.get("kind", ""),
+            "free": FREE_TIER.get(pid, ""),
+            "key_env": spec.get("key_env", ""),
+            "configured": keyed or local,
+            "model": spec.get("model", ""),
+            "signup": SIGNUP.get(pid, ""),
+        })
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    # two different questions, two different columns: "free" and "ready"
+    print("%-12s %-10s %-11s %-24s %s" % ("route", "kind", "free", "state", "model"))
+    for row in rows:
+        free = "no"
+        if row["id"] in ("sui", "ollama", "llamacpp"):
+            free = "yes (local)"
+        elif row["id"] in FREE_TIER:
+            free = "yes (key)"
+        state = "ready" if row["configured"] else "needs %s" % row["key_env"]
+        print("%-12s %-10s %-11s %-24s %s" % (
+            row["id"], row["kind"], free, state[:24], row["model"]))
+    print()
+    print("free options: %s" % ", ".join(sorted(FREE_TIER)))
+    print("to set a key: export GROQ_API_KEY=... (console.groq.com)")
+    print("to use two routes, free first: samhati run \"...\" --route sui,openai")
+    return 0
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     cfg = config_mod.load()
     specs = config_mod.provider_specs(cfg)
@@ -1001,6 +1057,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="exit 1 if anything is missing (for a Dockerfile or CI gate)")
     doc.set_defaults(func=cmd_doctor)
     sub.add_parser("setup", help="write a config and pick a route").set_defaults(func=cmd_setup)
+    pr = sub.add_parser("providers",
+                        help="every known route: which are free, which have a key")
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(func=cmd_providers)
 
     m = sub.add_parser("mcp", help="MCP server on stdio")
     m.set_defaults(func=cmd_mcp)

@@ -388,6 +388,21 @@ next turn starts there rather than re-probing a free tier that is still resting.
 | A 401 moves on like a 429 | a bad key on a free route should not block the paid one |
 | Every route failing is an error | it says so and stops, rather than hanging |
 
+### Which routes exist, which are free, which are ready
+
+```bash
+$ samhati providers
+route        kind       free        state                    model
+sui          openai     yes (local) ready                    sui
+openai       openai     no          needs OPENAI_API_KEY     gpt-4o-mini
+gemini       gemini     yes (key)   needs GEMINI_API_KEY     gemini-2.5-pro
+groq         openai     yes (key)   needs GROQ_API_KEY       llama-3.3-70b-versatile
+ollama       openai     yes (local) ready                    qwen2.5-coder:7b
+```
+
+Two different questions, two different columns: **free** is about the tier, **state** is
+about your machine. `--json` for a script.
+
 ---
 
 ## Acknowledging what you already know
@@ -1110,7 +1125,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.13.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.14.0-py3-none-any.whl
 
 # or from source
 pip install --user .

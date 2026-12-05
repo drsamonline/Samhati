@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.14.0 — 2026-12-05
+
+Which routes exist, which are free, which are ready.
+
+### Added
+
+- **`samhati providers`** — every known route with two separate columns: **free** (the
+  tier) and **state** (your machine). `--json` for a script.
+- It names the environment variable to set and the free options in one line, so starting
+  on a free tier is a lookup rather than a guess.
+
+### Fixed
+
+- The first version put "is it configured" under a heading called "free", which conflated
+  two questions and truncated the variable name mid-word.
+
 ## 1.13.0 — 2026-12-05
 
 Free first, paid as the fallback.
