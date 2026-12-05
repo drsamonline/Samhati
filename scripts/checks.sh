@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# The invariant checks that CI runs, runnable locally.
+#
+# These used to live only in ci.yml, which meant a tag could be cut before anything
+# exercised them. `scripts/release.sh` calls this, so a release is gated on the same
+# checks the pull request is.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PY_BIN="${PYTHON:-python3}"
+
+say() { printf '  %s\n' "$*"; }
+
+echo "checks:"
+
+"$PY_BIN" -m samhati audit --min-severity high | grep -q "0 high" \
+  && say "audit: clean in source"
+"$PY_BIN" -m samhati perf --min-severity high | grep -qE "0 high|no performance smells" \
+  && say "perf: no high smells"
+"$PY_BIN" -m samhati eval | grep -q "8/8 passed" \
+  && say "evals: 8/8"
+
+"$PY_BIN" - <<'PY'
+from samhati import codemode
+cases = [("import os", "no imports"), ("def f(): pass", "no function definitions"),
+         ("class X: pass", "no classes"), ('x = "a"; print(x.__class__)', "private"),
+         ("while True: pass", "budget")]
+for program, expected in cases:
+    r = codemode.run(program, {}, {"max_steps": 300})
+    assert not r["ok"], program
+    assert expected in r["error"], (program, r["error"])
+ok = codemode.run('print(sorted(["b", "a"]))', {})
+assert ok["ok"] and ok["output"] == "['a', 'b']", ok
+assert not (codemode.ALLOWED_NODES & set(codemode.REFUSED_NODES))
+print("  code mode: 5 refusals, 1 success")
+PY
+
+D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+(
+  cd "$D"
+  export PYTHONPATH="$OLDPWD"
+  git init -q . && git config user.email t@t && git config user.name t
+  "$PY_BIN" -c "open('a.py','w').write('k = \"AKIA' + 'IOSFODNN7EXAMPLE\"')"
+  git add -A && git commit -qm one
+  "$PY_BIN" -c "open('a.py','w').write('k = 1')"
+  git commit -qam two
+  "$PY_BIN" -m samhati history --json > h.json
+  "$PY_BIN" -c "
+import json
+hits = json.load(open('h.json'))
+assert hits, 'a deleted secret was not found'
+assert 'IOSFODNN7EXAMPLE' not in json.dumps(hits), 'the secret was printed'
+print('  history: found a deleted secret, printed none of it')"
+
+  printf 'requests==2.31.0\nflask\n' > requirements.txt
+  "$PY_BIN" -m samhati sbom --json | "$PY_BIN" -c "
+import json, sys
+bom = json.load(sys.stdin)
+assert bom['bomFormat'] == 'CycloneDX'
+assert any(c['purl'] == 'pkg:pypi/requests@2.31.0' for c in bom['components'])
+print('  sbom:', len(bom['components']), 'components')"
+
+  "$PY_BIN" -m samhati plugins new demo > /dev/null
+  "$PY_BIN" -m samhati plugins | grep -q disabled && say "plugins: disabled until enabled"
+  "$PY_BIN" -m samhati plugins check demo | grep -q "would register" \
+    && say "plugins: inspected without importing"
+)
+
+"$PY_BIN" -m samhati doctor --json --no-probe > /dev/null && say "doctor: runs with no key"
+"$PY_BIN" -m samhati --version | sed 's/^/  /'
+echo "all checks passed"
