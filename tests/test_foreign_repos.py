@@ -264,13 +264,15 @@ class TestLanguageClaim(unittest.TestCase):
     def test_the_readme_states_the_real_coverage(self):
         from samhati import lang
         coverage = lang.coverage()
-        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(
+            encoding="utf-8")
         self.assertIn("It speaks %d languages" % len(coverage["detected"]), readme)
         self.assertIn("cover %d of them" % len(coverage["with_rules"]), readme)
 
     def test_every_language_with_rules_is_listed_in_the_readme(self):
         from samhati import lang
-        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(
+            encoding="utf-8")
         names = {"c": "C", "cpp": "C++", "go": "Go", "java": "Java",
                  "javascript": "JavaScript", "php": "PHP", "python": "Python",
                  "ruby": "Ruby", "rust": "Rust", "typescript": "TypeScript"}

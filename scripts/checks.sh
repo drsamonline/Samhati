@@ -78,6 +78,29 @@ print('  sbom:', len(bom['components']), 'components')"
 
 "$PY_BIN" -m samhati doctor --json --no-probe > /dev/null && say "doctor: runs with no key"
 
+# text read or written without an encoding is cp1252 on Windows, and a README with an
+# em dash then fails to decode. This is a product-code rule, not a test-fixture rule.
+"$PY_BIN" - <<'PY3'
+import ast, pathlib, sys
+bad = []
+for path in sorted(pathlib.Path("samhati").rglob("*.py")):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = getattr(func, "attr", None) or getattr(func, "id", None)
+        if name not in ("read_text", "write_text"):
+            continue
+        if any(kw.arg == "encoding" for kw in node.keywords):
+            continue
+        bad.append("%s:%d %s()" % (path, node.lineno, name))
+if bad:
+    print("  text I/O without an encoding:\n    " + "\n    ".join(bad))
+    sys.exit(1)
+print("  text I/O: every read and write names its encoding")
+PY3
+
 # a live eval must refuse to spend money without a cap
 "$PY_BIN" - <<'PY2'
 from samhati import eval_live
