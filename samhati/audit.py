@@ -115,7 +115,9 @@ RULES = [
      re.compile(r"""(?i)f['"][^'"]*(?:SELECT|INSERT|UPDATE|DELETE)[^'"]*\{"""),
      "SQL built with an f-string", "Use a parameterised query; placeholders only."),
     ("sql-template-literal", HIGH, "javascript",
-     re.compile(r"""(?i)`[^`]*(?:SELECT|INSERT|UPDATE|DELETE)[^`]*\$\{"""),
+     # the keyword alone is not SQL: "Deleted session" is a message, not a statement
+     re.compile(r"""(?i)`[^`]*(?:SELECT\s[^`]*\bFROM\b|INSERT\s+INTO\b|"""
+                r"""UPDATE\s+\w+\s+SET\b|DELETE\s+FROM\b)[^`]*\$\{"""),
      "SQL built with a template literal", "Use a parameterised query."),
 
     # -- configuration ---------------------------------------------------
@@ -371,14 +373,33 @@ def report(findings: Sequence[Finding], limit: int = 40) -> str:
         counts[f.severity] = counts.get(f.severity, 0) + 1
     head = "%d finding(s) in source: %d high, %d medium, %d low" % (
         len(source), counts[HIGH], counts[MEDIUM], counts[LOW])
+    if len(source) > 20:
+        # Past twenty findings the list stops being readable and starts being a wall.
+        # Show the shape first: which rule, in which directory.
+        by_rule: Dict[str, int] = {}
+        by_dir: Dict[str, int] = {}
+        for f in source:
+            by_rule[f.rule] = by_rule.get(f.rule, 0) + 1
+            directory = str(Path(f.file or "").parent) or "."
+            by_dir[directory] = by_dir.get(directory, 0) + 1
+        head += "\n"
+        for rule, count in sorted(by_rule.items(), key=lambda kv: -kv[1])[:6]:
+            head += "\n  %-28s %d" % (rule, count)
+        head += "\n"
+        for directory, count in sorted(by_dir.items(), key=lambda kv: -kv[1])[:4]:
+            head += "\n  %-28s %d" % (directory, count)
+        head += "\n\n(top 8 below; the rest with --json)"
     if fixtures:
         head += "  (+%d in tests/fixtures — usually deliberate)" % len(fixtures)
     ordered = sorted(source, key=lambda f: (-RANK.get(f.severity, 0), f.file, f.line))
+    # Past twenty findings the shape above has already said what there is to say; the
+    # detail is there for --json, not for a terminal that scrolls.
+    detail_limit = 8 if len(source) > 20 else limit
     rows = [head, ""]
-    for f in ordered[:limit]:
-        rows.append(f.one_line())
-    if len(ordered) > limit:
-        rows.append("... and %d more in source" % (len(ordered) - limit))
+    for f in ordered[:detail_limit]:
+        rows.append(f.one_line())          # already includes the quoted line
+    if len(ordered) > detail_limit:
+        rows.append("... and %d more in source (--json for all)" % (len(ordered) - detail_limit))
     rows.append("")
     rows.append("Heuristic scan, not a penetration test. Every finding quotes the line it came from.")
     return "\n".join(rows)

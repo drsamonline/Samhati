@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.16.0 — 2026-12-05
+
+Run against someone else's repositories, which is where the bugs were.
+
+Every engine had only ever been pointed at Samhati itself. Pointed at TTB (JavaScript,
+591 utilities) and HMS (Python, FastAPI + a JS frontend), four things broke.
+
+### Fixed — false positives
+
+| Rule | Was flagging | Now |
+|---|---|---|
+| `sql-template-literal` | `` `Deleted session "${key}".` `` — the word *delete* is not SQL | needs `DELETE FROM`, `SELECT … FROM`, `INSERT INTO` or `UPDATE … SET` |
+| `py-open-no-with` | `async function open(name)` and `await open('Loan/EMI')` in JavaScript | restricted to Python, where `open()` is the builtin |
+
+### Fixed — gaps a monorepo exposed
+
+- **`sbom` looked only at the repository root.** HMS keeps `backend/requirements.txt`;
+  the tool said "no manifests found" for a repo with twenty dependencies. It now walks
+  three levels and skips vendored directories.
+- **A `[dependency-groups]` key was read as a package.** `dev = ["pytest>=8"]` produced
+  components called `dev` and `package`. Only the quoted PEP 508 strings are parsed now.
+
+### Changed — a 133-finding report
+
+HMS returned 133 findings in 133 lines, which tells nobody anything. Past twenty findings
+the report now leads with the shape — which rule, in which directory — and lists eight
+examples. `--json` still has everything.
+
+### The lesson, stated plainly
+
+A rule tested only against the codebase that wrote it is tested against its own vocabulary.
+
 ## 1.15.0 — 2026-12-05
 
 A fleet sweep, and one thing worth taking.

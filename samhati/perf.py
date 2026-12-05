@@ -109,7 +109,7 @@ LINE_RULES = [
     ("py-range-len", LOW, "python", re.compile(r"range\s*\(\s*len\s*\("),
      "range(len(x)) is usually enumerate",
      "for i, item in enumerate(x):", "readability"),
-    ("py-open-no-with", MEDIUM, "*", re.compile(r"^(?!\s*with\b)[^#\n]*?(?<![\w.])(?<!def )open\s*\("),
+    ("py-open-no-with", MEDIUM, "python", re.compile(r"^(?!\s*with\b)[^#\n]*?(?<![\w.])(?<!def )open\s*\("),
      "open() without a context manager can leak the handle",
      "Use `with open(...) as f:`.", "resource leak"),
     ("py-bare-except", LOW, "python", re.compile(r"^\s*except\s*:"),

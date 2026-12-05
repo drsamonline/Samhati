@@ -82,8 +82,11 @@ def _pyproject(path: Path) -> List[Component]:
                       text)
     if not block:
         return out
-    for line in block.group(1).splitlines():
-        line = line.strip().strip(",").strip('"').strip("'")
+    # Dependencies are the *quoted* PEP 508 strings inside the block. A bare key such as
+    # `dev = [...]` in [dependency-groups] is a group name, not a package — parsing every
+    # line reported "dev" and "package" as dependencies.
+    for quoted in re.findall(r'"([^"]+)"|\'([^\']+)\'', block.group(1)):
+        line = (quoted[0] or quoted[1]).strip()
         if not line or line.startswith("#"):
             continue
         m = REQ.match(line)
@@ -196,20 +199,47 @@ PARSERS = {"requirements.txt": _requirements, "requirements-dev.txt": _requireme
            "composer.json": _composer, "pom.xml": _pom}
 
 
+SKIP_DIRS = {".git", "node_modules", "__pycache__", "dist", "build", "target", ".venv",
+             "venv", "vendor", "Pods", ".next", "coverage", "site-packages"}
+
+
+def manifests(root: Optional[Path] = None, depth: int = 3) -> List[Path]:
+    """Every manifest in the tree, not just the root.
+
+    A monorepo keeps `backend/requirements.txt` and `frontend/package.json` one level
+    down. Looking only at the root reports "no manifests found" for a repo full of them.
+    """
+    root = Path(root or Path.cwd())
+    found: List[Path] = []
+    for name in PARSERS:
+        for path in root.rglob(name):
+            try:
+                relative = path.relative_to(root)
+            except ValueError:
+                continue
+            if len(relative.parts) - 1 > depth:
+                continue
+            if any(part in SKIP_DIRS for part in relative.parts):
+                continue
+            found.append(path)
+    return sorted(found)
+
+
 def components(root: Optional[Path] = None) -> List[Component]:
     """Every dependency the manifests declare, one entry per name and ecosystem."""
     root = Path(root or Path.cwd())
     found: Dict[tuple, Component] = {}
-    for name, parser in PARSERS.items():
-        path = root / name
-        if path.is_file():
-            for component in parser(path):
-                key = (component.name.lower(), component.ecosystem)
-                existing = found.get(key)
-                # a lockfile-resolved version beats a range from the manifest
-                if existing is None or (existing.version in ("unpinned",) and
-                                        component.version != "unpinned"):
-                    found[key] = component
+    for path in manifests(root):
+        parser = PARSERS.get(path.name)
+        if parser is None:
+            continue
+        for component in parser(path):
+            key = (component.name.lower(), component.ecosystem)
+            existing = found.get(key)
+            # a lockfile-resolved version beats a range from the manifest
+            if existing is None or (existing.version in ("unpinned",) and
+                                    component.version != "unpinned"):
+                found[key] = component
     return sorted(found.values(), key=lambda c: (c.ecosystem, c.name.lower()))
 
 
@@ -235,7 +265,13 @@ def cyclonedx(root: Optional[Path] = None, name: str = "samhati-project",
 
 def manifests_present(root: Optional[Path] = None) -> List[str]:
     root = Path(root or Path.cwd())
-    return [name for name in PARSERS if (root / name).is_file()]
+    out = []
+    for path in manifests(root):
+        try:
+            out.append(str(path.relative_to(root)))
+        except ValueError:
+            out.append(str(path))
+    return out
 
 
 def render(root: Optional[Path] = None) -> str:
