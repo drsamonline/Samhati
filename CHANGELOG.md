@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.11.0 — 2026-12-05
+
+Free tiers and BYOK, first-class.
+
+### Fixed — the two things that actually break on a free route
+
+- **`Retry-After` was ignored.** The client slept 1s then 2s while the server asked for 30,
+  spending every attempt on the same wall. It now waits what the server said.
+- **A 429 with no header backed off like a network blip.** It now backs off 2s, 8s, 20s —
+  a rate limit's shape — and caps an absurd `Retry-After` at 120s rather than sleeping an
+  hour.
+
+### Added — a route without function calling
+
+- **A JSON tool protocol.** When a model rejects `tools` (or the route never had them),
+  Samhati sends the tool list in the system prompt, accepts a fenced json block, a bare
+  object or a bare array, and parses the call out. The block is removed from the reply.
+- **The refusal is remembered.** After the first 400, `tools` is never sent to that route
+  again — one wasted call, not one per turn.
+- The fallback is on the base `Provider.chat`, so OpenAI-compatible, Anthropic and Gemini
+  routes all get it.
+
+### Unchanged, deliberately
+
+The same gates, the same verification, the same risk classifier. The model is the part that
+varies; the floor under it does not.
+
 ## 1.10.0 — 2026-12-05
 
 Acknowledging what you already know.

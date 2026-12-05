@@ -21,10 +21,145 @@ USER_AGENT = "samhati/0.1"
 
 
 class ProviderError(RuntimeError):
-    def __init__(self, message: str, status: Optional[int] = None, retryable: bool = False):
+    def __init__(self, message: str, status: Optional[int] = None, retryable: bool = False,
+                 retry_after: Optional[float] = None):
         super().__init__(message)
         self.status = status
         self.retryable = retryable
+        #: seconds the server asked us to wait, when it said so
+        self.retry_after = retry_after
+
+
+TOOL_PROTOCOL = """You have no function calling on this route, so use this protocol instead.
+
+To call a tool, reply with ONE fenced json block and nothing else after it:
+
+```json
+{"tool": "read_file", "args": {"path": "app.py"}}
+```
+
+For several calls in one turn, use a list:
+
+```json
+[{"tool": "glob", "args": {"pattern": "*.py"}}, {"tool": "read_file", "args": {"path": "a.py"}}]
+```
+
+The result of each call comes back as a message from role "tool". When you are done,
+reply in plain text with no json block. Available tools:
+
+%s
+"""
+
+
+def tool_protocol_messages(messages: List[Dict[str, Any]],
+                           tools: Optional[List[dict]] = None) -> List[Dict[str, Any]]:
+    """Prepend the JSON protocol to the system message, once."""
+    listing = _tool_listing(tools or [])
+    if not listing:
+        return messages
+    instruction = TOOL_PROTOCOL % listing
+    out = list(messages)
+    if out and out[0].get("role") == "system":
+        out[0] = {"role": "system", "content": out[0]["content"] + "\n\n" + instruction}
+    else:
+        out.insert(0, {"role": "system", "content": instruction})
+    return out
+
+
+def _tool_listing(tools: List[dict]) -> str:
+    rows = []
+    for tool in tools:
+        if isinstance(tool, dict) and "function" in tool:
+            tool = tool["function"]
+        name = tool.get("name") if isinstance(tool, dict) else None
+        if not name:
+            continue
+        description = (tool.get("description") or "").split("\n")[0][:110]
+        params = sorted(((tool.get("parameters") or {}).get("properties") or {}).keys())
+        rows.append("- %s(%s): %s" % (name, ", ".join(params[:6]), description))
+    return "\n".join(rows)
+
+
+CALL_BLOCK = __import__("re").compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", __import__("re").S)
+
+
+def _balanced_spans(raw: str):
+    """Every top-level {...} or [...] span in the text, in order."""
+    spans = []
+    depth = 0
+    start = -1
+    for index, char in enumerate(raw):
+        if char in "{[":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+            if depth == 0 and start != -1:
+                spans.append((start, index + 1))
+                start = -1
+            elif depth < 0:
+                depth = 0
+    return spans
+
+
+def parse_tool_calls(text: str):
+    """Find the tool call(s) in a reply. Returns (calls, text_without_them).
+
+    Three shapes are accepted, because free and small models produce all of them: a
+    fenced json block, a bare object, and a bare array. A nested `args` object defeats any
+    single regex, so the candidates are found by balancing braces and then parsed.
+    """
+    import json as _json
+    raw = text or ""
+    fenced = CALL_BLOCK.search(raw)
+    candidates = [(fenced.start(1), fenced.end(1))] if fenced else []
+    candidates += _balanced_spans(raw)
+
+    for begin, end in candidates:
+        try:
+            data = _json.loads(raw[begin:end])
+        except ValueError:
+            continue
+        items = data if isinstance(data, list) else [data]
+        calls = []
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            name = item.get("tool") or item.get("name")
+            if not name:
+                continue
+            args = item.get("args") or item.get("arguments") or {}
+            calls.append({"id": "json-%d" % index, "name": str(name),
+                          "arguments": args if isinstance(args, str) else _json.dumps(args)})
+        if calls:
+            # remove the whole fenced block, not just its contents, or the fence markers
+            # come back as the assistant's reply
+            cut_from = fenced.start() if fenced and begin >= fenced.start(1) else begin
+            cut_to = fenced.end() if fenced and begin >= fenced.start(1) else end
+            remainder = (raw[:cut_from] + raw[cut_to:]).strip()
+            return calls, remainder
+    return [], raw
+
+
+def _retry_after(headers) -> Optional[float]:
+    """`Retry-After` in seconds, or the delay a 429 body asks for.
+
+    A free tier's rate limit is usually 20-60 seconds. Retrying after one second, as this
+    client used to, spends the attempt and hits the same wall.
+    """
+    if not headers:
+        return None
+    try:
+        value = headers.get("Retry-After") or headers.get("retry-after")
+    except AttributeError:
+        return None
+    if value is None:
+        return None
+    try:
+        return max(0.0, float(str(value).strip()))
+    except ValueError:
+        return None
 
 
 def _sse(url: str, payload: dict, headers: Dict[str, str], timeout: int = 120):
@@ -50,7 +185,8 @@ def _sse(url: str, payload: dict, headers: Dict[str, str], timeout: int = 120):
         except Exception:
             pass
         raise ProviderError("HTTP %s from %s: %s" % (e.code, url.split("?")[0], detail),
-                            status=e.code, retryable=e.code >= 500 or e.code == 429)
+                            status=e.code, retryable=e.code >= 500 or e.code == 429,
+                        retry_after=_retry_after(getattr(e, "headers", None)))
     except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
         raise ProviderError("transport error reaching %s: %s" % (url.split("?")[0], e),
                             retryable=True)
@@ -95,6 +231,7 @@ def _post(url: str, payload: dict, headers: Dict[str, str], timeout: int = 120) 
             "HTTP %s from %s: %s" % (e.code, url.split("?")[0], detail),
             status=e.code,
             retryable=e.code >= 500 or e.code == 429,
+            retry_after=_retry_after(getattr(e, "headers", None)),
         )
     except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
         raise ProviderError("transport error reaching %s: %s" % (url.split("?")[0], e), retryable=True)
@@ -132,23 +269,68 @@ class Provider:
                     "status": e.status}
 
     # -- the one method that matters --------------------------------------
+    #: set when the route rejects `tools`, so later turns skip the attempt
+    tools_unsupported = False
+
     def chat(self, messages: List[Dict[str, Any]], tools: Optional[List[dict]] = None,
-             max_tokens: int = 4096, temperature: float = 0.2, attempts: int = 2) -> Dict[str, Any]:
+             max_tokens: int = 4096, temperature: float = 0.2,
+             attempts: int = 3) -> Dict[str, Any]:
         if self.resting:
             raise ProviderError("%s is resting after a failure" % self.id, retryable=True)
         last: Optional[ProviderError] = None
         for attempt in range(max(1, attempts)):
             try:
                 self.calls += 1
+                if tools and self.tools_unsupported:
+                    return self._chat_without_tools(messages, tools, max_tokens, temperature)
                 return self._chat(messages, tools, max_tokens, temperature)
             except ProviderError as e:
                 last = e
+                # A route that does not accept `tools` is not failing — it is answering
+                # a different question. Fall back once and carry on.
+                if tools and self._tools_rejected(e):
+                    self.tools_unsupported = True
+                    try:
+                        return self._chat_without_tools(messages, tools, max_tokens, temperature)
+                    except ProviderError as inner:
+                        last = inner
                 if not e.retryable or attempt == attempts - 1:
                     if e.retryable:
-                        self.rest(60)
+                        self.rest(int(e.retry_after or 60))
                     raise
-                time.sleep(min(4, 1 + attempt))
+                time.sleep(self._wait(e, attempt))
         raise last or ProviderError("no attempt made")
+
+    def _wait(self, error: "ProviderError", attempt: int) -> float:
+        """What the server asked for, or a backoff that a rate limit can survive."""
+        if error.retry_after:
+            return min(120.0, error.retry_after)
+        if error.status == 429:
+            # free tiers rarely say how long; 2s, 8s, 20s beats 1s, 2s
+            return (2.0, 8.0, 20.0)[min(attempt, 2)]
+        return min(8.0, 2.0 ** attempt)
+
+    @staticmethod
+    def _tools_rejected(error: "ProviderError") -> bool:
+        text = str(error).lower()
+        return (error.status in (400, 404, 422, 501)
+                and ("tool" in text or "function" in text or "not supported" in text))
+
+    def _chat_without_tools(self, messages: List[Dict[str, Any]], tools: List[dict],
+                            max_tokens: int, temperature: float) -> Dict[str, Any]:
+        """Ask for a JSON object instead of a function call, and parse it back out.
+
+        Plenty of free and small local models have no function calling. Without this the
+        agent cannot take a single action on them.
+        """
+        prepared = tool_protocol_messages(messages, tools)
+        result = self._chat(prepared, None, max_tokens, temperature)
+        text = result.get("text") or ""
+        calls, remainder = parse_tool_calls(text)
+        if calls:
+            result["tool_calls"] = calls
+            result["text"] = remainder
+        return result
 
     #: whether this route can stream. Mock and anything unknown answer False, and the
     #: loop falls back to one complete response rather than pretending to stream.

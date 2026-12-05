@@ -318,6 +318,39 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Free tiers and BYOK, first-class
+
+Most of what breaks on a free route is not the model. It is two things the API does that a
+paid one does not.
+
+| Problem | What Samhati does |
+|---|---|
+| **429 with `Retry-After: 30`** | waits the 30 seconds the server asked for, not 1 second then 2 |
+| **429 with no header** | backs off 2s, 8s, 20s — a rate limit's shape, not a network blip's |
+| **Model has no function calling** | falls back to a JSON protocol and parses the call out |
+| **`tools` rejected with a 400** | detects it, remembers, and never sends `tools` to that route again |
+
+The fallback protocol is one fenced block:
+
+```json
+{"tool": "read_file", "args": {"path": "app.py"}}
+```
+
+The system prompt gets the tool list, the reply is parsed, and the block is removed from
+the assistant's text so it never appears in your transcript. A bare object and a bare array
+are accepted too, because small models produce all three shapes.
+
+| | |
+|---|---|
+| Paid model, function calling | uses `tools`, unchanged |
+| Free model, no function calling | JSON protocol, same tools, same gates |
+| Local model, neither | JSON protocol |
+
+Nothing else changes: the same gates, the same verification, the same risk classifier. The
+model is the part that varies; the floor under it does not.
+
+---
+
 ## Acknowledging what you already know
 
 `history` cannot tell a test fixture from a live key. A tool that reports the fixture
@@ -1037,7 +1070,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.10.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.11.0-py3-none-any.whl
 
 # or from source
 pip install --user .
