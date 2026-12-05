@@ -275,7 +275,12 @@ class TestLanguageClaim(unittest.TestCase):
             encoding="utf-8")
         names = {"c": "C", "cpp": "C++", "go": "Go", "java": "Java",
                  "javascript": "JavaScript", "php": "PHP", "python": "Python",
-                 "ruby": "Ruby", "rust": "Rust", "typescript": "TypeScript"}
-        block = readme.split("cover 10 of them:")[1].split("```")[1]
+                 "ruby": "Ruby", "rust": "Rust", "typescript": "TypeScript",
+                 "csharp": "C#", "kotlin": "Kotlin", "swift": "Swift", "dart": "Dart",
+                 "elixir": "Elixir", "scala": "Scala", "haskell": "Haskell",
+                 "lua": "Lua", "r": "R", "julia": "Julia", "zig": "Zig",
+                 "shell": "Shell", "html": "HTML"}
+        count = len(lang.coverage()["with_rules"])
+        block = readme.split("cover %d of them:" % count)[1].split("```")[1]
         for lang_id in lang.coverage()["with_rules"]:
             self.assertIn(names[lang_id], block, lang_id)

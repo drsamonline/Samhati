@@ -25,11 +25,13 @@ SKIP_DIRS = {
     ".pytest_cache", ".ruff_cache", "coverage", ".idea", ".vscode-test",
     "vendor", "Pods", ".terraform", "site-packages",
 }
-TEXT_EXT = {
-    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json", ".md", ".txt",
-    ".html", ".css", ".scss", ".rs", ".go", ".java", ".kt", ".c", ".h", ".cpp",
-    ".hpp", ".cs", ".rb", ".php", ".sh", ".bash", ".yml", ".yaml", ".toml",
-    ".ini", ".cfg", ".sql", ".swift", ".dart", ".lua", ".ex", ".exs", ".vim",
+#: Derived from the language table, so a language cannot be "detected" and also
+#: unreadable. Five were: `.r`, `.jl`, `.hs`, `.scala` and `.zig` were mapped by
+#: `lang_of` and skipped by every engine that reads files.
+TEXT_EXT = set(__import__("samhati.lang", fromlist=["EXT_TO_LANG"]).EXT_TO_LANG) | {
+    ".json", ".jsonc", ".mdx", ".txt", ".yml", ".yaml", ".toml", ".ini", ".cfg",
+    ".scss", ".sass", ".less", ".vim", ".h", ".hpp", ".cxx", ".mjs", ".cjs", ".jsx",
+    ".bash", ".zsh", ".ps1", ".gitignore", ".env.example",
 }
 MAX_FILE_BYTES = 400_000
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,40}")

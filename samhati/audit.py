@@ -132,6 +132,110 @@ RULES = [
      "World-writable permissions", "Use 750 or 640 and set the owner explicitly."),
     ("unpinned-dependency", LOW, "*", re.compile(r"^(?!\s*#)\s*[A-Za-z0-9_.\-]+\s*(?:$|[><]=?|~=|\^)"),
      "Dependency is not pinned to an exact version", "Pin it, or commit a lockfile."),
+    # ---- shell -------------------------------------------------------------
+    # A shell script is the most common place to find a command built out of a variable.
+    ("sh-curl-pipe-sh", HIGH, "shell",
+     re.compile(r"\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba)?sh\b"),
+     "Downloading a script and running it is remote code execution by design",
+     "Download, read it, then run it — or pin a checksum."),
+    ("sh-eval", HIGH, "shell", re.compile(r"^\s*eval\s"),
+     "eval re-parses its argument, so a variable becomes code",
+     "Use an array and \"$@\", or a case statement."),
+    ("sh-unquoted-rm", MEDIUM, "shell",
+     re.compile(r"\brm\s+(?:-[a-zA-Z]+\s+)*\$[A-Za-z_][A-Za-z0-9_]*(?=[/\s;&|]|$)"),
+     "rm with an unquoted variable: an empty value deletes from the root",
+     'Quote it: rm -rf -- "${DIR:?}/x"'),
+
+    # ---- C# ----------------------------------------------------------------
+    ("cs-binary-formatter", HIGH, "csharp", re.compile(r"\bBinaryFormatter\b"),
+     "BinaryFormatter deserialises arbitrary types — remote code execution",
+     "Use System.Text.Json or a schema-bound serialiser."),
+    ("cs-sql-concat", HIGH, "csharp",
+     re.compile(r"""(?i)"(?:SELECT\s[^"]*\bFROM\b|INSERT\s+INTO\b|UPDATE\s+\w+\s+SET\b|DELETE\s+FROM\b)[^"]*"\s*\+"""),
+     "SQL built by concatenation", "Use SqlParameter or an ORM with parameters."),
+    ("cs-process-start", HIGH, "csharp",
+     re.compile(r"Process\.Start\s*\(\s*\$\""),
+     "Process.Start with an interpolated command is command injection",
+     "Pass the program and its arguments separately, and never a shell string."),
+    ("cs-weak-hash", MEDIUM, "csharp", re.compile(r"\b(?:MD5|SHA1)\.Create\s*\("),
+     "MD5/SHA-1 are broken for security use", "Use SHA256.Create() or Argon2."),
+
+    # ---- Kotlin ------------------------------------------------------------
+    ("kt-webview-js", HIGH, "kotlin", re.compile(r"javaScriptEnabled\s*=\s*true"),
+     "A WebView with JavaScript on and no bridge check can run injected script",
+     "Enable it only for your own content, and validate every addJavascriptInterface."),
+    ("kt-sql-raw", HIGH, "kotlin",
+     re.compile(r"rawQuery\s*\(\s*\$?\"[^\"]*\$\{"),
+     "rawQuery with an interpolated value is SQL injection",
+     "Use selectionArgs, or Room with parameters."),
+    ("kt-ecb", MEDIUM, "kotlin", re.compile(r"""Cipher\.getInstance\s*\(\s*"AES/ECB"""),
+     "ECB mode leaks plaintext structure", "Use AES/GCM/NoPadding."),
+
+    # ---- Dart / Flutter ----------------------------------------------------
+    ("dart-http-cleartext", MEDIUM, "dart", re.compile(r"""['"]http://(?!localhost|127\.0\.0\.1)"""),
+     "Plain HTTP sends the request and its answer in the clear", "Use https://."),
+    ("dart-bad-certificate", HIGH, "dart", re.compile(r"badCertificateCallback"),
+     "Accepting any certificate disables TLS verification",
+     "Pin the certificate, or remove the callback."),
+    ("dart-webview-js", MEDIUM, "dart", re.compile(r"JavaScriptMode\.unrestricted"),
+     "A Flutter WebView with unrestricted JavaScript", "Restrict it to your own origins."),
+
+    # ---- Lua ---------------------------------------------------------------
+    # `loadstring(s)` is the hazard; concatenation into it is the usual source of `s`
+    ("lua-loadstring", HIGH, "lua",
+     re.compile(r"\bloadstring\s*\(|\bload\s*\([^)]*(?:\.\.|\$\{)"),
+     "Compiling a string as code is code injection",
+     "Parse the data instead of executing it."),
+    ("lua-os-execute", HIGH, "lua", re.compile(r"\bos\.execute\s*\(\s*[^)]*\.\."),
+     "os.execute with a concatenated command is command injection",
+     "Pass a fixed command and arguments, and validate them."),
+
+    # ---- Swift -------------------------------------------------------------
+    ("swift-webview-js", MEDIUM, "swift", re.compile(r"javaScriptEnabled\s*=\s*true"),
+     "A WKWebView with JavaScript enabled", "Load only your own origins."),
+    ("swift-try-force", LOW, "swift", re.compile(r"\btry!\s"),
+     "try! crashes the process on any error", "Use try? with a fallback, or propagate."),
+
+    # ---- Elixir ------------------------------------------------------------
+    ("ex-string-to-atom", MEDIUM, "elixir", re.compile(r"String\.to_atom\s*\("),
+     "Converting user input to an atom exhausts the atom table — a DoS",
+     "Use String.to_existing_atom/1, or keep it a string."),
+    ("ex-code-eval", HIGH, "elixir", re.compile(r"Code\.eval_(?:string|quoted)\s*\("),
+     "Evaluating a string as Elixir is code injection", "Pattern-match on known shapes."),
+
+    # ---- Scala -------------------------------------------------------------
+    ("scala-sql-interp", HIGH, "scala",
+     # `s"…$id…"` builds the statement with the value in it; `sql"…"` (doobie) binds it
+     re.compile(r"""(?i)(?<!sql)"(?:SELECT\s[^"]*\bFROM\b|"""
+                r"""UPDATE\s+\w+\s+SET\b)[^"]*\$"""),
+     "SQL built by interpolation", "Use a parameterised query (Anorm, Slick, Doobie)."),
+
+    # ---- Julia -------------------------------------------------------------
+    ("jl-eval", HIGH, "julia", re.compile(r"\b(?:eval|include_string)\s*\(\s*[^)]*\$"),
+     "Evaluating interpolated text is code injection", "Parse the value, do not execute it."),
+
+    # ---- R -----------------------------------------------------------------
+    ("r-eval-parse", HIGH, "r", re.compile(r"\beval\s*\(\s*parse\s*\("),
+     "eval(parse()) turns text into code", "Use a function, or match on known input."),
+
+    # ---- Haskell -----------------------------------------------------------
+    ("hs-unsafe-perform", MEDIUM, "haskell", re.compile(r"\bunsafePerformIO\b"),
+     "unsafePerformIO breaks the guarantee the type system gives you",
+     "Thread the effect through IO, or use an IORef."),
+
+    # ---- HTML --------------------------------------------------------------
+    ("html-javascript-href", MEDIUM, "html",
+     re.compile(r"""(?i)href\s*=\s*["']?\s*javascript:"""),
+     "A javascript: URL is an XSS vector", "Use a button with an event listener."),
+    ("html-blank-noopener", LOW, "html",
+     re.compile(r"""(?i)target\s*=\s*["']_blank["'](?![^>]*rel\s*=\s*["'][^"']*noopener)"""),
+     "target=_blank without rel=noopener lets the new page reach window.opener",
+     'Add rel="noopener noreferrer".'),
+
+    # ---- Zig ---------------------------------------------------------------
+    ("zig-undefined", LOW, "zig", re.compile(r"=\s*undefined\b"),
+     "A value initialised to undefined is a trap waiting for a read",
+     "Initialise it, or make the type optional."),
 ]
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", "dist", "build", "target", ".venv",
@@ -146,9 +250,24 @@ RAW_RULES = {
     "secret-slack-token", "secret-jwt", "secret-assignment",
     "sql-concat", "sql-fstring", "sql-template-literal",
     "unpinned-dependency",
+    "cs-sql-concat", "scala-sql-interp", "kt-sql-raw", "kt-ecb",
+    "dart-http-cleartext", "jl-eval", "kt-ecb",
+    "html-javascript-href", "html-blank-noopener",
 }
 
 IGNORE = re.compile(r"samhati:\s*ignore(?:\s+([\w\-, ]+))?")
+
+
+COMMENT_MARKERS = {
+    "python": ("#",), "shell": ("#",), "ruby": ("#",), "r": ("#",), "julia": ("#",),
+    "elixir": ("#",), "perl": ("#",), "yaml": ("#",), "toml": ("#",),
+    "c": ("//",), "cpp": ("//",), "csharp": ("//",), "java": ("//",), "go": ("//",),
+    "rust": ("//",), "swift": ("//",), "kotlin": ("//",), "dart": ("//",),
+    "scala": ("//",), "zig": ("//",), "php": ("//", "#"),
+    "javascript": ("//",), "typescript": ("//",),
+    "lua": ("--",), "haskell": ("--",), "sql": ("--",),
+    "html": (), "css": (), "markdown": (),
+}
 
 
 def blank_strings(text: str, lang_id: str) -> str:
@@ -175,6 +294,10 @@ def blank_strings(text: str, lang_id: str) -> str:
             return "".join(out)
         except (tokenize.TokenError, IndentationError, SyntaxError):
             pass
+    # What starts a comment is a property of the language, not of the C family. Treating
+    # `//` as a comment everywhere blanked every URL in every shell script, so a
+    # `curl … | sh` rule could never fire.
+    comments = COMMENT_MARKERS.get(lang_id, ("#",))
     # generic: blank single/double/backtick literals, respecting backslash escapes
     chars = list(text)
     i, n = 0, len(chars)
@@ -195,12 +318,12 @@ def blank_strings(text: str, lang_id: str) -> str:
                 i += 1
             i += 1
             continue
-        if ch == "#":
+        if ch == "#" and "#" in comments:
             while i < n and chars[i] != "\n":
                 chars[i] = " "
                 i += 1
             continue
-        if ch == "/" and i + 1 < n and chars[i + 1] == "/":
+        if ch == "/" and i + 1 < n and chars[i + 1] == "/" and "//" in comments:
             while i < n and chars[i] != "\n":
                 chars[i] = " "
                 i += 1

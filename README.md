@@ -9,7 +9,7 @@
 <!-- badges -->
 [![CI](https://github.com/drsamonline/Samhati/actions/workflows/ci.yml/badge.svg)](https://github.com/drsamonline/Samhati/actions/workflows/ci.yml)
 [![evals](https://img.shields.io/badge/evals-8%2F8-brightgreen)](#evals-what-is-measured-and-what-is-not)
-[![tests](https://img.shields.io/badge/tests-227-brightgreen)](#tests)
+[![tests](https://img.shields.io/badge/tests-433-brightgreen)](#tests)
 [![dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)](#install)
 [![python](https://img.shields.io/badge/python-3.9%20to%203.13-blue)](#install)
 [![platform](https://img.shields.io/badge/linux%20%C2%B7%20macos%20%C2%B7%20windows-lightgrey)](#install)
@@ -234,16 +234,21 @@ skipped when pytest is missing, and falls back to `unittest` rather than reporti
 fake failure.
 
 **Detected is not the same as scanned for defects.** All 26 are detected, given commands
-and included in the repo map. The security and performance rules cover 10 of them:
+and included in the repo map. The security rules cover 23 of them:
 
 ```
-Python · JavaScript · TypeScript · Rust · Go · Java · C · C++ · Ruby · PHP
+Python · JavaScript · TypeScript · Rust · Go · Java · Kotlin · C · C++ · C#
+Ruby · PHP · Swift · Dart · Elixir · Scala · Haskell · Lua · R · Julia · Zig · Shell · HTML
 ```
 
 TypeScript inherits the JavaScript rules and C++ inherits the C rules — a rule written for
-the base language applies to the superset. The other 16 are detected and navigated but not
-analysed, and `samhati.lang.coverage()` returns the exact list so the claim above is
-checked by a test rather than remembered.
+the base language applies to the superset. Three are detected and navigated but not
+analysed: **CSS, Markdown and SQL**. They have no defect class a line rule can find — a
+stylesheet has no injection, prose has no injection, and a `.sql` file is a query, not
+code that builds one.
+
+`samhati.lang.coverage()` returns the exact lists, and a test asserts this paragraph
+matches it, so the number cannot drift from the code.
 
 ```bash
 samhati doctor      # languages detected, and the command it would run for each
@@ -771,7 +776,7 @@ Two questions that most agent benchmarks conflate. Samhati answers them separate
 | Question | How | Needs a key? |
 |---|---|---|
 | Does the **harness** behave? | 8 deterministic tasks, scripted provider, exact checks | no |
-| Does the **model** behave? | not implemented — it needs a real budget and a real benchmark | — |
+| Does the **model** behave? | `samhati eval --live`, with a hard cost cap you set | yes, and it is capped |
 
 ```bash
 $ samhati eval
@@ -1154,7 +1159,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.18.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.19.0-py3-none-any.whl
 
 # or from source
 pip install --user .
@@ -1173,7 +1178,7 @@ is the artifact, and it is the same one CI installs and runs on every push.
 python3 -m unittest discover -s tests
 ```
 
-225 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+433 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
 the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
 diagnostic parsers, the security rules, the performance rules and the import graph are all
 exercised against real fixtures in six languages, a real ELF binary, synthetic PE and
@@ -1181,17 +1186,20 @@ Mach-O headers, and a local HTTP server.
 
 ## Limits, stated plainly
 
-- No LSP integration yet; the repo map and the import graph are regex-based, not tree-sitter
-  or an index server, so dynamic imports and `sys.path` tricks are invisible to them.
+- The repo map and the import graph are regex-based, not tree-sitter, so dynamic imports
+  and `sys.path` tricks are invisible to them. `samhati lsp` is the answer when you need
+  the compiler's opinion instead.
 - The fidelity score is not a screenshot diff. It compares text, palette, type and
   structure; it does not render.
 - Reverse engineering stops at identification. No unpacking, no decryption, no protection
   bypass — by design.
 - The security and performance rules are heuristics. They are deterministic and they quote
   the line, but they are not a penetration test and not a profiler.
-- Code mode (model writes a program that calls tools) is not implemented — Samhati uses
-  batched JSON tool calls.
-- Streaming is not implemented; responses arrive whole.
+- Code mode runs a restricted subset of Python against the **read-only** tools only. A
+  write from inside a program would bypass the gate's per-call approval, so it is not in
+  the namespace at all.
+- Streaming is on by default in a terminal and off when output is redirected. A route that
+  cannot stream yields one complete answer rather than fake deltas.
 - The classifier is heuristic. It raises recall at the cost of false positives, on purpose.
 
 ## Licence

@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.19.0 — 2026-12-06
+
+Rules for the languages that had none.
+
+### Added — 26 rules across 12 languages
+
+| Language | Rules |
+|---|---|
+| Shell | `curl … \| sh`, `eval`, `rm -rf $DIR` unquoted |
+| C# | `BinaryFormatter`, SQL by concatenation, `Process.Start($"…")`, `MD5`/`SHA1` |
+| Kotlin | WebView JavaScript on, `rawQuery` with `${}`, `AES/ECB` |
+| Dart | cleartext `http://`, `badCertificateCallback`, unrestricted WebView |
+| Lua | `loadstring`, `os.execute` with concatenation |
+| Swift | WebView JavaScript, `try!` |
+| Elixir | `String.to_atom`, `Code.eval_string` |
+| Scala | `s"… $id"` in SQL — but not doobie's `sql"…"`, which binds |
+| Julia | `eval` with interpolation |
+| R | `eval(parse(text = …))` |
+| Haskell | `unsafePerformIO` |
+| HTML | `href="javascript:"`, `target=_blank` without `rel=noopener` |
+| Zig | `= undefined` |
+
+Coverage goes from 10 languages to **23**. CSS, Markdown and SQL stay out on purpose: a
+stylesheet has no injection, prose has no injection, and a `.sql` file is a query rather
+than code that builds one. A test asserts that list is exactly those three.
+
+### Fixed — three things that made the new rules impossible
+
+- **Every language was read as if `//` started a comment.** In shell, Python, Ruby, R and
+  Haskell it does not, so every URL in every shell script was blanked before matching and
+  `curl … | sh` could never fire. Comment markers are now per language.
+- **Five languages could not be opened at all.** `.r`, `.jl`, `.hs`, `.scala` and `.zig`
+  were mapped by `lang_of` but missing from the file reader, so "26 languages" was 21 in
+  practice. `TEXT_EXT` is now derived from the language table.
+- **A `chmod 777` rule was added twice** — a generic one already existed.
+
+### Fixed — the README
+
+It claimed three things that had shipped: no LSP integration, no streaming, no code mode.
+It also said the live evals did not exist. All four statements were false and are now
+correct.
+
 ## 1.18.0 — 2026-12-06
 
 The 26-language claim, checked.
