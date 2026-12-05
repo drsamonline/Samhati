@@ -111,8 +111,11 @@ RULES = [
     ("sql-concat", HIGH, "*",
      re.compile(r"""(?i)(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)[^;"'\n]{0,120}['"]\s*\+\s*[A-Za-z_$]"""),
      "SQL built by string concatenation", "Use a parameterised query."),
+    # The keyword alone is not SQL: `f"updated demo/index.html"` is a print statement.
+    # It must be SQL syntax with an interpolation in it.
     ("sql-fstring", HIGH, "python",
-     re.compile(r"""(?i)f['"][^'"]*(?:SELECT|INSERT|UPDATE|DELETE)[^'"]*\{"""),
+     re.compile(r"""(?i)f['"][^'"]*(?:SELECT\s[^'"]*\bFROM\b|INSERT\s+INTO\b|"""
+                r"""UPDATE\s+\w+\s+SET\b|DELETE\s+FROM\b)[^'"]*\{"""),
      "SQL built with an f-string", "Use a parameterised query; placeholders only."),
     ("sql-template-literal", HIGH, "javascript",
      # the keyword alone is not SQL: "Deleted session" is a message, not a statement
@@ -239,9 +242,17 @@ def entropy(value: str) -> float:
     return -sum((c / total) * math.log2(c / total) for c in counts.values())
 
 
+#: A bundler's output: `WebGLRenderer-Bizrl4Y9.js`, `index-a1b2c3d4.css`. The hash is the
+#: tell, and nobody can act on a finding inside a file they did not write.
+BUNDLE = re.compile(r"-[A-Za-z0-9_-]{8,}\.(?:m?js|cjs|css)$")
+
+
 def _files(root: Path, limit: int = 4000) -> Iterable[Path]:
     from . import context
-    yield from context.walk(Path(root), limit=limit)
+    for path in context.walk(Path(root), limit=limit):
+        if BUNDLE.search(path.name):
+            continue
+        yield path
 
 
 def _mask(line: str) -> str:
@@ -325,8 +336,18 @@ def scan(root: Optional[Path] = None, langs: Optional[Sequence[str]] = None,
                 shown = raw_lines[n - 1] if n - 1 < len(raw_lines) else line
                 findings.append(Finding(rule_id, severity, rel, n, message, fix, _mask(shown.strip())))
                 if len(findings) >= limit:
-                    return findings
-    return findings
+                    return _collapse_counts(findings)
+    return _collapse_counts(findings)
+
+
+LOCKFILES = {
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json",
+    "cargo.lock", "poetry.lock", "pipfile.lock", "composer.lock", "go.sum",
+    "gemfile.lock", "uv.lock", "bun.lockb", "deno.lock", "mix.lock", "pubspec.lock",
+}
+
+#: a value that is a digest, not a secret: npm integrity, SRI, content hashes
+DIGEST_PREFIX = re.compile(r"^(?:sha(?:1|256|384|512)-|md5-|blake[23]-)", re.I)
 
 
 def high_entropy_strings(root: Optional[Path] = None, threshold: float = 4.2,
@@ -336,7 +357,10 @@ def high_entropy_strings(root: Optional[Path] = None, threshold: float = 4.2,
     out: List[Finding] = []
     quoted = re.compile(r"""['"]([A-Za-z0-9+/=_\-]{%d,})['"]""" % min_len)
     for path in _files(root, limit=1500):
-        if path.suffix.lower() in (".lock", ".svg", ".min.js", ".map"):
+        # A lockfile is made of hashes. Reporting its integrity digests as secrets is
+        # 40 findings that mean nothing — package-lock.json alone produced exactly that.
+        if path.suffix.lower() in (".lock", ".svg", ".min.js", ".map") \
+                or path.name.lower() in LOCKFILES:
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -347,6 +371,8 @@ def high_entropy_strings(root: Optional[Path] = None, threshold: float = 4.2,
         for n, line in enumerate(text.splitlines(), 1):
             for m in quoted.finditer(line):
                 value = m.group(1)
+                if DIGEST_PREFIX.match(value):
+                    continue          # an integrity hash, not a credential
                 if entropy(value) >= threshold:
                     out.append(Finding("secret-high-entropy", MEDIUM,
                                        rel_posix(path, root), n,
@@ -355,6 +381,31 @@ def high_entropy_strings(root: Optional[Path] = None, threshold: float = 4.2,
                                        _mask(value)))
                     if len(out) >= limit:
                         return out
+    return out
+
+
+#: Rules where the count is the signal, not each occurrence. `unsafe` in a Win32 wrapper
+#: is a fact about the file — 82 identical lines say less than "40 blocks in lib.rs".
+COUNT_ONCE = {"rust-unsafe"}
+
+
+def _collapse_counts(findings: List[Finding]) -> List[Finding]:
+    counted: Dict[tuple, int] = {}
+    first: Dict[tuple, Finding] = {}
+    out: List[Finding] = []
+    for f in findings:
+        if f.rule not in COUNT_ONCE:
+            out.append(f)
+            continue
+        key = (f.rule, f.file)
+        counted[key] = counted.get(key, 0) + 1
+        first.setdefault(key, f)
+    for key, count in counted.items():
+        finding = first[key]
+        if count > 1:
+            finding.message = "%s (%d blocks in this file)" % (finding.message, count)
+        out.append(finding)
+    out.sort(key=lambda f: (f.file, f.line))
     return out
 
 
@@ -382,13 +433,14 @@ def report(findings: Sequence[Finding], limit: int = 40) -> str:
             by_rule[f.rule] = by_rule.get(f.rule, 0) + 1
             directory = str(Path(f.file or "").parent) or "."
             by_dir[directory] = by_dir.get(directory, 0) + 1
-        head += "\n"
-        for rule, count in sorted(by_rule.items(), key=lambda kv: -kv[1])[:6]:
-            head += "\n  %-28s %d" % (rule, count)
-        head += "\n"
-        for directory, count in sorted(by_dir.items(), key=lambda kv: -kv[1])[:4]:
-            head += "\n  %-28s %d" % (directory, count)
-        head += "\n\n(top 8 below; the rest with --json)"
+        lines = ["  %-28s %d" % (rule, count)
+                 for rule, count in sorted(by_rule.items(), key=lambda kv: -kv[1])[:6]]
+        lines.append("")
+        lines += ["  %-28s %d" % (directory, count)
+                  for directory, count in sorted(by_dir.items(), key=lambda kv: -kv[1])[:4]]
+        lines.append("")
+        lines.append("(top 8 below; the rest with --json)")
+        head += "\n" + "\n".join(lines)
     if fixtures:
         head += "  (+%d in tests/fixtures — usually deliberate)" % len(fixtures)
     ordered = sorted(source, key=lambda f: (-RANK.get(f.severity, 0), f.file, f.line))

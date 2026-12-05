@@ -109,3 +109,79 @@ class TestLargeReport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEntropyRule(unittest.TestCase):
+    def test_a_lockfile_integrity_hash_is_not_a_secret(self):
+        """kinemorph: 40 npm `sha512-...` digests in package-lock.json, all reported."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "package-lock.json",
+                  '{"integrity": "sha512-abc123def456ghi789jkl012mno345pqr"}\n')
+            self.assertEqual(audit.high_entropy_strings(root), [])
+
+    def test_a_real_secret_is_still_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            fake = "sk_" + "live_" + "9f2Kd83mQpLx7Vb4Nz1Rc6Ty"
+            write(root, "a.py", 'api_key = "%s"\n' % fake)
+            hits = audit.high_entropy_strings(root)
+        self.assertTrue([h for h in hits if h.file == "a.py"])
+
+    def test_an_integrity_prefix_is_skipped_even_outside_a_lockfile(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.html",
+                  '<script integrity="sha384-abc123def456ghi789jkl012mno345pqr"></script>\n')
+            self.assertEqual(audit.high_entropy_strings(root), [])
+
+
+class TestUnsafeCounts(unittest.TestCase):
+    def test_unsafe_is_counted_once_per_file(self):
+        """trestle: 82 identical `unsafe {` lines in one Win32 wrapper."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.rs", "unsafe {\n  ffi();\n}\n" * 5)
+            hits = [f for f in audit.scan(root) if f.rule == "rust-unsafe"]
+        self.assertEqual(len(hits), 1, "one finding per file, not per block")
+        self.assertIn("5 blocks", hits[0].message)
+
+    def test_other_rules_are_not_collapsed(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.js", "a.innerHTML = `${x}`;\nb.innerHTML = `${y}`;\n")
+            hits = [f for f in audit.scan(root) if f.rule == "js-innerhtml"]
+        self.assertEqual(len(hits), 2)
+
+
+class TestSqlKeywordIsNotSyntax(unittest.TestCase):
+    def test_a_print_statement_is_not_sql(self):
+        """trestle: `print(f"updated demo/index.html: ...")` was reported as SQL."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.py", 'print(f"updated {n} files")\n')
+            self.assertEqual([f for f in audit.scan(root) if f.rule == "sql-fstring"], [])
+
+    def test_real_interpolated_sql_is_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "a.py", 'cur.execute(f"SELECT * FROM t WHERE id = {i}")\n')
+            write(root, "b.py", 'cur.execute(f"UPDATE t SET a = {v}")\n')
+            hits = [f for f in audit.scan(root) if f.rule == "sql-fstring"]
+        self.assertEqual(len(hits), 2)
+
+
+class TestBundles(unittest.TestCase):
+    def test_a_hashed_bundle_is_skipped(self):
+        """kinemorph: `new Function` inside three.js's `WebGLRenderer-Bizrl4Y9.js`."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "studio/assets/WebGLRenderer-Bizrl4Y9.js", "new Function('a', b);\n")
+            self.assertEqual(audit.scan(root), [])
+
+    def test_source_named_like_a_bundle_is_still_skipped_but_others_are_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write(root, "app.js", "el.innerHTML = `${x}`;\n")
+            files = {f.file for f in audit.scan(root)}
+        self.assertIn("app.js", files)

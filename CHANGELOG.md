@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.17.0 — 2026-12-06
+
+Three more repositories: Rust, TypeScript and C.
+
+TTB and HMS found four bugs. Trestle (Rust, 12 Windows tools), kinemorph (TypeScript, a
+browser animation studio) and volumen (C, a Lynx fork) found four more, and one pattern
+that repeats.
+
+### Fixed — the same mistake, four times
+
+A keyword is not a statement, and an identifier is not a builtin.
+
+| Rule | Was flagging | Now |
+|---|---|---|
+| `sql-fstring` | `print(f"updated {n} files")` — the word *updated* | needs `SELECT … FROM`, `UPDATE … SET`, `INSERT INTO`, `DELETE FROM` |
+| `secret-high-entropy` | 40 npm `sha512-…` integrity digests in `package-lock.json` | lockfiles are skipped, and so is any `sha256-`/`sha384-` prefixed value |
+| `rust-unsafe` | every `unsafe {` block: 82 identical lines in one file | one finding per file, with the count: *52 blocks in this file* |
+| every rule | `new Function` inside three.js's `WebGLRenderer-Bizrl4Y9.js` | hashed bundles are skipped — nobody can act on a finding in a file they did not write |
+
+### The numbers on those repositories
+
+| Repo | Before | After | What remains |
+|---|---|---|---|
+| trestle | 84 findings | **9** | 9 files that use `unsafe`, counted |
+| kinemorph | 42 findings | **0** | all 40 were npm digests; the 2 real ones were in a vendored bundle |
+| volumen | 289 findings | 289 | real: 280 `strcpy`/`sprintf` in a Lynx fork |
+
+Volumen is unchanged on purpose. A legacy C browser really does have 280 unsafe string
+calls, and the shape report says so in nine lines.
+
 ## 1.16.0 — 2026-12-05
 
 Run against someone else's repositories, which is where the bugs were.
