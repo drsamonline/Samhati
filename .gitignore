@@ -1,5 +1,8 @@
 # Samhati's own working files
-.samhati/
+.samhati/*
+# ...except the acknowledgement: it is a project decision, like a lockfile, and every
+# clone should see the same picture.
+!.samhati/known-secrets.json
 samhati.json
 !samhati.example.json
 

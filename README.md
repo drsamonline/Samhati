@@ -318,6 +318,34 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Acknowledging what you already know
+
+`history` cannot tell a test fixture from a live key. A tool that reports the fixture
+forever produces a report nobody reads, so you tell it once.
+
+```bash
+samhati history --acknowledge    # record the current findings as deliberate
+samhati history                  # now only new ones shout
+samhati history --fail-on high   # exits 1 only for a NEW finding at that severity
+```
+
+```
+$ samhati history
+no new secrets in history — 20 acknowledged finding(s) unchanged
+
+20 acknowledged as deliberate (see .samhati/known-secrets.json).
+Delete an entry there to make it report again.
+```
+
+| Rule | Why |
+|---|---|
+| The fingerprint is rule + evidence, not line number | moving a line must not make a known finding new again |
+| The file is **committed**, not ignored | it is a project decision, like a lockfile; every clone sees the same picture |
+| `--fail-on` counts only new findings | an acknowledged finding is a decision, not a surprise |
+| Deleting an entry re-arms it | the way back is the same file |
+
+---
+
 ## A skill set you can reproduce
 
 A catalogue that syncs from a repository changes under you. A lock records the name and
@@ -949,6 +977,7 @@ samhati delegate "a" "b"   several tasks at once, each in its own worktree
 samhati lsp [FILE]         definitions, references, diagnostics from a language server
 samhati code 'PROGRAM'     one program calling the read-only tools, instead of N calls
 samhati history            secrets ever committed, not just present today
+samhati history --acknowledge   record the known ones so only new ones shout
 samhati sbom [--json]      components from the dependency manifests
 samhati pixels A --against B   render both, count the pixels that differ
 samhati undo [n]           reverse the last n mutations
@@ -1008,7 +1037,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.9.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.10.0-py3-none-any.whl
 
 # or from source
 pip install --user .

@@ -61,6 +61,15 @@ assert bom['bomFormat'] == 'CycloneDX'
 assert any(c['purl'] == 'pkg:pypi/requests@2.31.0' for c in bom['components'])
 print('  sbom:', len(bom['components']), 'components')"
 
+  # acknowledge, then prove a new finding still shouts
+  "$PY_BIN" -m samhati history --acknowledge > /dev/null
+  "$PY_BIN" -m samhati history | grep -q "no new secrets" \
+    && say "history: an acknowledged finding stops shouting"
+  "$PY_BIN" -c "open('b.py','w').write('t = \"ghp_' + 'abcdefghijklmnopqrstuvwxyz0123\"')"
+  git add -A && git commit -qm three
+  "$PY_BIN" -m samhati history | grep -q "new secret" \
+    && say "history: a new finding still shouts"
+
   "$PY_BIN" -m samhati plugins new demo > /dev/null
   "$PY_BIN" -m samhati plugins | grep -q disabled && say "plugins: disabled until enabled"
   "$PY_BIN" -m samhati plugins check demo | grep -q "would register" \

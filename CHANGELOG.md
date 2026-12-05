@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.10.0 — 2026-12-05
+
+Acknowledging what you already know.
+
+### Added
+
+- **`samhati history --acknowledge`** — records the current findings as deliberate in
+  `.samhati/known-secrets.json`. Subsequent scans report only what is new.
+- **`--fail-on` counts only new findings**, so a pre-commit gate is not blocked forever by
+  a fixture committed last year.
+
+### Design
+
+- The fingerprint is the rule and the evidence, not the line number: moving a line must
+  not make a known finding new again.
+- The file is **committed**, not ignored. An acknowledgement is a project decision, like a
+  lockfile, and every clone should see the same picture.
+- Deleting an entry re-arms it — the way back is the same file, and the file says so.
+
+### Dogfooded
+
+This repository's own history has 20 findings, all deliberate test fixtures from before
+they were built at runtime. They are now acknowledged, so `samhati history` is clean here
+and a genuinely new secret would stand out.
+
 ## 1.9.0 — 2026-12-05
 
 A dogfooding pass: running every engine on Samhati itself, and fixing what it found.

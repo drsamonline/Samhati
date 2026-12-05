@@ -29,8 +29,11 @@ FILE_RE = re.compile(r"^\+\+\+ b/(.+)$")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
+KNOWN_NAME = ".samhati/known-secrets.json"
+
+
 class Hit:
-    __slots__ = ("rule", "severity", "commit", "file", "line", "evidence")
+    __slots__ = ("rule", "severity", "commit", "file", "line", "evidence", "known")
 
     def __init__(self, rule: str, severity: str, commit: str, file: str, line: int,
                  evidence: str):
@@ -40,10 +43,17 @@ class Hit:
         self.file = file
         self.line = line
         self.evidence = evidence
+        self.known = False
 
     def key(self) -> Tuple[str, str]:
         # one finding per secret, whatever commit it was added in
         return (self.rule, self.evidence)
+
+    @property
+    def fingerprint(self) -> str:
+        """Stable across commits and line moves: the rule and the evidence, hashed."""
+        import hashlib
+        return hashlib.sha256(("%s\x00%s" % self.key()).encode("utf-8")).hexdigest()[:24]
 
     def as_dict(self) -> dict:
         return {"rule": self.rule, "severity": self.severity, "commit": self.commit,
@@ -126,21 +136,71 @@ def scan(root: Optional[Path] = None, since: Optional[str] = None,
     return hits
 
 
+def load_known(root: Optional[Path] = None) -> set:
+    import json
+    path = Path(root or Path.cwd()) / KNOWN_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return set(data.get("known") or [])
+
+
+def acknowledge(root: Optional[Path] = None, hits: Sequence[Hit] = (),
+                path: Optional[Path] = None) -> Optional[Path]:
+    """Record findings as known, so the next scan reports only what is new.
+
+    A tool that cannot tell a test fixture from a live key will keep reporting the
+    fixture forever, and a report that never changes is a report nobody reads. This is
+    how you tell it once.
+    """
+    import json
+    root = Path(root or Path.cwd())
+    target = Path(path or (root / KNOWN_NAME))
+    known = load_known(root) | {h.fingerprint for h in hits}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"version": 1, "known": sorted(known),
+                                  "note": "Findings acknowledged as deliberate. Delete an "
+                                          "entry to make it report again."},
+                                 indent=2) + "\n", encoding="utf-8")
+    return target
+
+
+def annotate(hits: Sequence[Hit], root: Optional[Path] = None) -> Sequence[Hit]:
+    known = load_known(root)
+    for hit in hits:
+        hit.known = hit.fingerprint in known
+    return hits
+
+
+def split(hits: Sequence[Hit]) -> Tuple[List[Hit], List[Hit]]:
+    """(new, acknowledged)."""
+    return [h for h in hits if not h.known], [h for h in hits if h.known]
+
+
 def report(hits: Sequence[Hit], limit: int = 40) -> str:
     if not hits:
         return ("no secrets in git history. That means the patterns and the entropy check "
                 "found nothing —\nnot that the history is clean; a credential with an "
                 "unusual shape will pass both.")
+    fresh, old = split(hits)
     by_rule: Dict[str, int] = {}
-    for hit in hits:
+    for hit in fresh:
         by_rule[hit.rule] = by_rule.get(hit.rule, 0) + 1
-    rows = ["%d secret(s) in history: %s" % (
-        len(hits), ", ".join("%s x%d" % (k, v) for k, v in sorted(by_rule.items()))), ""]
-    for hit in hits[:limit]:
+    if fresh:
+        rows = ["%d new secret(s) in history: %s" % (
+            len(fresh), ", ".join("%s x%d" % (k, v) for k, v in sorted(by_rule.items()))), ""]
+    else:
+        rows = ["no new secrets in history — %d acknowledged finding(s) unchanged" % len(old), ""]
+    for hit in fresh[:limit]:
         rows.append(hit.one_line())
         rows.append("    %s" % hit.evidence[:140])
-    if len(hits) > limit:
-        rows.append("... and %d more" % (len(hits) - limit))
+    if len(fresh) > limit:
+        rows.append("... and %d more" % (len(fresh) - limit))
+    if old:
+        rows.append("")
+        rows.append("%d acknowledged as deliberate (see %s). Delete an entry there to make "
+                    "it report again." % (len(old), KNOWN_NAME))
     rows += ["",
              "Deleting the file did not delete the secret: it is in every clone and every",
              "reflog. Rotate the credential first — that is the fix. Rewriting history is",

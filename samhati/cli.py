@@ -612,11 +612,20 @@ def cmd_sbom(args: argparse.Namespace) -> int:
 
 def cmd_history(args: argparse.Namespace) -> int:
     from . import history as history_mod
-    hits = history_mod.scan(Path.cwd(), since=args.since, max_commits=args.max_commits)
+    root = Path.cwd()
+    hits = history_mod.scan(root, since=args.since, max_commits=args.max_commits)
+    if args.acknowledge:
+        path = history_mod.acknowledge(root, hits)
+        print("%d finding(s) acknowledged in %s" % (len(hits), path))
+        print("They will be reported as known from now on; new ones still shout.")
+        return 0
+    hits = history_mod.annotate(hits, root)
     print(history_mod.to_json(hits) if args.json else history_mod.report(hits))
     if args.fail_on:
         rank = {"low": 0, "medium": 1, "high": 2}
-        worst = max([rank.get(h.severity, 0) for h in hits] or [0])
+        # only what is new counts: an acknowledged finding is a decision, not a surprise
+        fresh, _ = history_mod.split(hits)
+        worst = max([rank.get(h.severity, 0) for h in fresh] or [0])
         return 1 if worst >= rank[args.fail_on] else 0
     return 0
 
@@ -1059,7 +1068,10 @@ def build_parser() -> argparse.ArgumentParser:
     hi = sub.add_parser("history", help="secrets in git history, not just the working tree")
     hi.add_argument("--since", default=None)
     hi.add_argument("--max-commits", type=int, default=2000)
-    hi.add_argument("--fail-on", default=None, choices=["low", "medium", "high"])
+    hi.add_argument("--fail-on", default=None, choices=["low", "medium", "high"],
+                    help="exit 1 on a new finding at or above this severity")
+    hi.add_argument("--acknowledge", action="store_true",
+                    help="record the current findings as deliberate")
     hi.add_argument("--json", action="store_true")
     hi.set_defaults(func=cmd_history)
 
