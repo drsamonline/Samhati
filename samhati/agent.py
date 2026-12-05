@@ -90,9 +90,20 @@ class Agent:
         self.on_event = on_event
         self.stream = stream
         self.messages: List[Dict[str, Any]] = []
+        self._system: str = ""
+        self._repeat: Dict[str, int] = {}
 
     # -- prompt ----------------------------------------------------------
-    def system_prompt(self) -> str:
+    def budget(self) -> int:
+        """Tokens the whole transcript may use. Free routes are often 8k, not 200k."""
+        try:
+            return int(self.cfg.get("context_tokens") or 60000)
+        except (TypeError, ValueError):
+            return 60000
+
+    def system_prompt(self, tight: bool = False) -> str:
+        """`tight` drops the optional sections. A small window cannot afford the outline
+        and the skill index, and a prompt that overflows is worse than a shorter one."""
         parts = [SYSTEM]
         parts.append("\n## Where you are\nProject root: %s\nTool tiers: %s" % (
             self.root,
@@ -100,13 +111,14 @@ class Agent:
         ))
         try:
             self.index.build()
-            outline = self.index.outline(limit_files=30)
-            if outline:
-                parts.append("\n## Outline (symbols per file)\n" + outline)
+            if not tight:
+                outline = self.index.outline(limit_files=30)
+                if outline:
+                    parts.append("\n## Outline (symbols per file)\n" + outline)
             parts.append("\n%d files indexed." % len(self.index.files))
         except Exception:
             pass
-        skill_index = self.skills.index()
+        skill_index = "" if tight else self.skills.index()
         if skill_index:
             parts.append("\n## Skills available (load one with load_skill when it fits)\n" + skill_index)
         if self.catalogue.rows:
@@ -114,6 +126,32 @@ class Agent:
                          "to find the right one, then load_skill(name) to read it."
                          % self.catalogue.count)
         return "\n".join(parts)
+
+    def _ensure_system_prompt(self) -> None:
+        """Build the system message, tightening it if the window is small.
+
+        A free route is often 8k tokens. The full prompt — outline, skill index, tool
+        descriptions — can be most of that, and a prompt that overflows is worse than a
+        shorter one.
+        """
+        budget = self.budget()
+        if not self._system:
+            tight = budget < 16000
+            self._system = self.system_prompt(tight=tight)
+            if context.estimate_tokens(self._system) > budget * 0.5:
+                self._system = self.system_prompt(tight=True)
+                self._emit("note", text="tight system prompt: the window is %d tokens"
+                                        % budget)
+            self.messages.insert(0, {"role": "system", "content": self._system})
+            return
+        if self.messages and self.messages[0].get("role") == "system":
+            self.messages[0]["content"] = self._system
+
+    def _already_called(self, name: str, arguments: str) -> Optional[int]:
+        """How many times this exact call has been made. Free quota is not infinite."""
+        key = "%s\x00%s" % (name, arguments)
+        self._repeat[key] = self._repeat.get(key, 0) + 1
+        return self._repeat[key]
 
     def _emit(self, kind: str, **kw) -> None:
         if self.on_event:
@@ -137,7 +175,8 @@ class Agent:
         final_text = ""
         for step in range(budget):
             self.session.steps = step + 1
-            compacted, saved = context.compact(self.messages, int(self.cfg.get("context_tokens") or 60000))
+            self._ensure_system_prompt()
+            compacted, saved = context.compact(self.messages, self.budget())
             if saved:
                 self.messages = compacted
                 self.session.event("compact", saved_tokens=saved)
@@ -172,6 +211,17 @@ class Agent:
                     self._emit("tool", name=name, args={}, result=out)
                     self.messages.append({"role": "tool", "tool_call_id": call.get("id"),
                                           "name": name, "content": out})
+                    continue
+                # The same call with the same arguments twice is a loop, not progress.
+                # On a free tier it is also someone's quota.
+                seen = self._already_called(name, raw if isinstance(raw, str) else str(raw))
+                if seen >= 3:
+                    result = ("STOPPED: you have already called %s with these exact "
+                              "arguments %d times. The answer is above. Do something "
+                              "different, or finish." % (name, seen - 1))
+                    self._emit("tool", name=name, args=args, result=result)
+                    self.messages.append({"role": "tool", "tool_call_id": call.get("id"),
+                                          "name": name, "content": result})
                     continue
                 self._emit("tool", name=name, args=args, result=None)
                 result = self.registry.execute(name, args, self.ctx)

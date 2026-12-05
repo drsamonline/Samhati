@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.12.0 — 2026-12-05
+
+Small windows, limited quota.
+
+### Added
+
+- **`--context N`** and `context_tokens`: the token budget for the whole transcript. Free
+  routes are often 8k, not 200k.
+- **A tight system prompt.** Under a 16k budget the outline and the skill index are
+  dropped, keeping the rules and the tools. If the prompt alone is more than half the
+  budget it is rebuilt tight at runtime, and the run says so.
+- **A repeat guard.** The same tool with the same arguments three times is stopped with
+  the reason, instead of spending a free tier's quota on a loop. It fires on the third
+  call, not the second: retrying a flaky read once is reasonable.
+
+### Why
+
+A free tier imposes two constraints that a paid one does not: a small window and a small
+number of requests. Both are now measured rather than assumed.
+
 ## 1.11.0 — 2026-12-05
 
 Free tiers and BYOK, first-class.

@@ -156,6 +156,9 @@ def _run_fixes(todo, cfg, assume_yes: bool = False) -> int:
 def cmd_run(args: argparse.Namespace) -> int:
     from . import agent as agent_mod
     cfg = config_mod.load()
+    if getattr(args, "context", None):
+        cfg = dict(cfg)
+        cfg["context_tokens"] = int(args.context)
     if args.yes:
         cfg = _auto_approve(cfg)
     interactive = not args.yes and gates._tty()
@@ -829,6 +832,9 @@ def cmd_resume(args: argparse.Namespace) -> int:
         print("no saved session to resume", file=sys.stderr)
         return 2
     cfg = config_mod.load()
+    if getattr(args, "context", None):
+        cfg = dict(cfg)
+        cfg["context_tokens"] = int(args.context)
     if args.yes:
         cfg = _auto_approve(cfg)
     interactive = not args.yes and gates_mod._tty()
@@ -944,6 +950,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--stream", dest="stream", action="store_true", default=None,
                    help="print tokens as they arrive (default: on when interactive)")
     r.add_argument("--no-stream", dest="stream", action="store_false")
+    r.add_argument("--context", type=int, default=None,
+                   help="token budget for the whole transcript (free routes are often 8000)")
     r.add_argument("--continue", dest="resume", action="store_true",
                    help="resume the most recent session in this project")
     r.set_defaults(func=cmd_run)

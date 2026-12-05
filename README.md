@@ -349,6 +349,23 @@ are accepted too, because small models produce all three shapes.
 Nothing else changes: the same gates, the same verification, the same risk classifier. The
 model is the part that varies; the floor under it does not.
 
+### Small windows, limited quota
+
+A free route is often 8k tokens and a few requests a minute. Two more things follow.
+
+| Constraint | What Samhati does |
+|---|---|
+| **8k window** | `--context 8000` (or `context_tokens` in config) — the system prompt drops the outline and the skill index, keeping the rules and the tools |
+| **Prompt alone overflows** | if the system message is more than half the budget, it is rebuilt tight and the run says so |
+| **Same call three times** | stopped, with the reason: *you have already called `read_file` with these exact arguments* |
+
+```bash
+samhati run "fix the test" --context 8000 --yes
+```
+
+A loop is not progress, and on a free tier it is also someone's quota. The guard fires on
+the third identical call, not the second — retrying a flaky read once is reasonable.
+
 ---
 
 ## Acknowledging what you already know
@@ -975,7 +992,8 @@ Full list in [NOTICE](NOTICE).
 
 ```
 samhati                    set up if needed, then chat
-samhati run "task"         one bounded run     [--yes] [--steps N] [--json] [--stream] [--continue]
+samhati run "task"         one bounded run     [--yes] [--steps N] [--json] [--stream]
+                                               [--context N] [--continue]
 samhati chat               interactive session
 samhati doctor             what is installed, what is missing  [--fix] [--json] [--only-problems]
 samhati setup              write a config, pick a route
@@ -1070,7 +1088,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.11.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.12.0-py3-none-any.whl
 
 # or from source
 pip install --user .
