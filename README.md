@@ -318,6 +318,55 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Live evals: what the model can do, under a cap
+
+The 8 evals above measure the **harness**. These measure the **model** — the same tasks,
+driven by a real one.
+
+```bash
+samhati eval --live --max-cost 0.50                    # prints a plan, spends nothing
+samhati eval --live --max-cost 0.50 --runs 3 --yes     # actually runs
+samhati eval --live --max-cost 0.50 --model gpt-4o-mini --runs 5 --save-baseline
+```
+
+Three rules, because this is the one part of Samhati that spends money:
+
+| Rule | Why |
+|---|---|
+| **No cap, no run** | `--max-cost` is required and has no default. A default is how a benchmark quietly costs someone fifty dollars |
+| **The cap is checked after every task** | an estimate of tokens is a guess; accumulated cost from real usage is not |
+| **An unpriced model is refused** | a cap that silently does not apply is worse than no cap — `--allow-unpriced` overrides, explicitly |
+
+```
+live eval plan
+
+  provider   openai
+  model      gpt-4o-mini
+  tasks      8
+  runs each  3
+  total runs 24
+  cost cap   ~$0.5000 (checked after every task)
+
+  Nothing has been spent yet. Re-run with --yes to start.
+```
+
+The report gives a **rate per task**, not a tick:
+
+```
+gpt-4o-mini on openai — 24 run(s), 18 passed (75%), ~$0.11 spent
+
+  task                     runs   passed   steps     cost
+  fix-failing-test            3      3/3     4.0   $0.0041
+  add-a-flag                  3      2/3     3.3   $0.0038
+
+A rate over 24 run(s) is a signal, not a measurement. Raise --runs for a number you can act on.
+```
+
+Results are non-deterministic by nature. One run per task tells you almost nothing, which
+is why `--runs` exists and the report never shows a bare pass.
+
+---
+
 ## Pixels, when structure is not enough
 
 `fidelity` compares text, palette and structure without a browser. That answers "is this
@@ -867,6 +916,7 @@ samhati support            one redacted file that answers "what is your setup?"
 samhati sessions           saved sessions here, with their cost
 samhati resume [ID]        continue a saved session
 samhati eval               deterministic eval suite  [--task ID] [--json] [--save-baseline]
+samhati eval --live        the same tasks against a real model  [--max-cost USD] [--runs N]
 samhati plugins            list · check · enable · disable · new
 samhati delegate "a" "b"   several tasks at once, each in its own worktree
 samhati lsp [FILE]         definitions, references, diagnostics from a language server
@@ -931,7 +981,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.6.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.7.0-py3-none-any.whl
 
 # or from source
 pip install --user .

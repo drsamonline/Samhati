@@ -69,6 +69,16 @@ print('  sbom:', len(bom['components']), 'components')"
 
 "$PY_BIN" -m samhati doctor --json --no-probe > /dev/null && say "doctor: runs with no key"
 
+# a live eval must refuse to spend money without a cap
+"$PY_BIN" - <<'PY2'
+from samhati import eval_live
+r = eval_live.preflight({"provider": "openai", "providers": {"openai": {
+    "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "api_key": "x",
+    "model": "gpt-4o-mini"}}}, None, None, None, False)
+assert not r["ok"] and "--max-cost" in r["error"], r
+print("  live eval: refuses to run without a cost cap")
+PY2
+
 # pixel fidelity needs a browser and Pillow; both are optional, so report rather than fail
 "$PY_BIN" - <<'PY2'
 from samhati import pixels

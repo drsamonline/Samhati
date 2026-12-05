@@ -734,10 +734,7 @@ def cmd_plugins(args: argparse.Namespace) -> int:
 def cmd_eval(args: argparse.Namespace) -> int:
     from . import evals
     if args.live:
-        print("--live needs a real provider and a real budget; the deterministic suite is\n"
-              "what runs here. Point SAMHATI_PROVIDER at a model and use `samhati run` to\n"
-              "replay a single task by hand.", file=sys.stderr)
-        return 2
+        return _eval_live(args)
     results = evals.run(only=args.task or None, keep=args.keep)
     if args.json:
         print(evals.to_json(results))
@@ -750,6 +747,37 @@ def cmd_eval(args: argparse.Namespace) -> int:
             path = evals.save_baseline(results)
             print("\nbaseline saved to %s" % path)
     return 0 if all(r.passed for r in results) else 1
+
+
+def _eval_live(args: argparse.Namespace) -> int:
+    from . import eval_live
+    cfg = config_mod.load()
+    ready = eval_live.preflight(cfg, args.provider, args.model, args.max_cost,
+                                args.allow_unpriced)
+    if not ready["ok"]:
+        print(eval_live.render({"ok": False, "error": ready["error"]}), file=sys.stderr)
+        return 2
+    runs = max(1, min(args.runs, eval_live.MAX_RUNS))
+    if args.dry_run or not args.yes:
+        print(eval_live.plan(args.task or None, runs, args.max_cost,
+                             ready["model"], ready["provider"]))
+        return 0
+    report = eval_live.run(task_ids=args.task or None, runs=runs,
+                           max_cost=args.max_cost, provider_id=args.provider,
+                           model=args.model, cfg=cfg,
+                           allow_unpriced=args.allow_unpriced)
+    if not report.get("ok"):
+        print(eval_live.render(report), file=sys.stderr)
+        return 2
+    print(eval_live.to_json(report) if args.json else eval_live.render(report))
+    diff = eval_live.compare(report)
+    if diff and not args.json:
+        print("\n" + eval_live.render_compare(diff))
+    if args.save_baseline:
+        path = eval_live.save_baseline(report)
+        if path:
+            print("\nbaseline saved to %s" % path)
+    return 0 if report["summary"]["rate"] >= 0 else 1
 
 
 def cmd_sessions(args: argparse.Namespace) -> int:
@@ -1065,8 +1093,18 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--task", action="append", default=None, help="one task id, repeatable")
     ev.add_argument("--json", action="store_true")
     ev.add_argument("--keep", action="store_true", help="keep the fixture directories")
+    ev.add_argument("--yes", "-y", action="store_true", help="actually spend the money")
     ev.add_argument("--save-baseline", action="store_true")
-    ev.add_argument("--live", action="store_true", help="not implemented: needs a budget")
+    ev.add_argument("--live", action="store_true",
+                    help="run the same tasks against a real model (spends money)")
+    ev.add_argument("--runs", type=int, default=3, help="runs per task, 1-10")
+    ev.add_argument("--max-cost", type=float, default=None,
+                    help="hard cap in USD, checked after every task (required with --live)")
+    ev.add_argument("--allow-unpriced", action="store_true",
+                    help="accept an unenforceable cap for a model with no list price")
+    ev.add_argument("--dry-run", action="store_true", help="print the plan and stop")
+    ev.add_argument("--provider", default=None)
+    ev.add_argument("--model", default=None)
     ev.set_defaults(func=cmd_eval)
 
     se = sub.add_parser("sessions", help="saved sessions in this project, with their cost")

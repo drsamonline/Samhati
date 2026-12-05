@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.7.0 — 2026-12-05
+
+Live evals: what the model can do, under a hard cost cap.
+
+### Added
+
+- **`samhati eval --live`** — the same 8 tasks, driven by a real model instead of a script.
+- **`--runs N`** (1–10) with a rate per task, mean steps and mean cost.
+- **`--max-cost`** — required, no default, checked after every task from real usage.
+- **`--dry-run`** prints the plan and spends nothing; `--yes` is needed to start.
+- `--save-baseline` and a comparison against it, as with the deterministic suite.
+
+### Why the cap is the feature
+
+- A default cap is how a benchmark quietly costs someone fifty dollars, so there is none.
+- The cap is enforced from accumulated cost, not an estimate of tokens.
+- A model with no list price cannot be capped, so it is refused — `--allow-unpriced`
+  overrides, explicitly, because a cap that silently does not apply is worse than none.
+- The report shows a rate, never a bare pass: one run per task is a signal, not a
+  measurement.
+
 ## 1.6.0 — 2026-12-05
 
 Pixel fidelity: rendered in a browser, compared by arithmetic.
