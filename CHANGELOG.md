@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.5.0 — 2026-12-05
+
+Supply chain: what was committed, and what you ship.
+
+### Added
+
+- **`samhati history`** — walks `git log -p` for secrets that were committed and later
+  removed. Deduplicated to one finding per secret, masked, with `--fail-on` for a gate.
+- **`samhati sbom`** — components from eight manifest formats, as a readable table or
+  CycloneDX 1.5 JSON.
+- **`clone` now fetches images** and rewrites them to local files, so a capture is actually
+  offline instead of pointing at someone else's server.
+
+### Fixed
+
+- A `Cargo.toml` line like `serde = "1.0"` was reported as `unpinned`: only the inline
+  table form was parsed.
+- A purl said `@unpinned`, which is not a version; it now says `@unknown`.
+- `sbom` on a manifest that declares zero dependencies said "no manifests found".
+
+### Honesty
+
+- `history` reports the line it found and never the secret itself, and says plainly that
+  rotating the credential is the fix — rewriting history is damage control.
+- An empty history scan says "the patterns found nothing", not "the history is clean".
+- `sbom` reports ranges as ranges and unpinned as unpinned; it never invents a version.
+
 ## 1.4.0 — 2026-12-04
 
 Code mode: one program instead of twenty round trips.

@@ -570,6 +570,30 @@ def _cost_line(summary: Dict[str, Any]) -> str:
     return "%s  %s" % (tokens, money)
 
 
+def cmd_sbom(args: argparse.Namespace) -> int:
+    from . import sbom as sbom_mod
+    import samhati
+    payload = sbom_mod.to_json(Path.cwd(), name=Path.cwd().name, version=samhati.__version__)
+    if args.out:
+        Path(args.out).write_text(payload + "\n", encoding="utf-8")
+        comps = sbom_mod.components(Path.cwd())
+        print("%d component(s) written to %s" % (len(comps), args.out))
+        return 0
+    print(payload if args.json else sbom_mod.render(Path.cwd()))
+    return 0
+
+
+def cmd_history(args: argparse.Namespace) -> int:
+    from . import history as history_mod
+    hits = history_mod.scan(Path.cwd(), since=args.since, max_commits=args.max_commits)
+    print(history_mod.to_json(hits) if args.json else history_mod.report(hits))
+    if args.fail_on:
+        rank = {"low": 0, "medium": 1, "high": 2}
+        worst = max([rank.get(h.severity, 0) for h in hits] or [0])
+        return 1 if worst >= rank[args.fail_on] else 0
+    return 0
+
+
 def cmd_code(args: argparse.Namespace) -> int:
     from . import codemode
     source = Path(args.file).read_text(encoding="utf-8") if args.file else args.program
@@ -960,6 +984,18 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--allow-local", action="store_true")
     fi.add_argument("--ignore-robots", action="store_true")
     fi.set_defaults(func=cmd_fidelity)
+
+    sb = sub.add_parser("sbom", help="components from the dependency manifests")
+    sb.add_argument("--json", action="store_true", help="CycloneDX 1.5 JSON")
+    sb.add_argument("--out", default=None, help="write the CycloneDX JSON here")
+    sb.set_defaults(func=cmd_sbom)
+
+    hi = sub.add_parser("history", help="secrets in git history, not just the working tree")
+    hi.add_argument("--since", default=None)
+    hi.add_argument("--max-commits", type=int, default=2000)
+    hi.add_argument("--fail-on", default=None, choices=["low", "medium", "high"])
+    hi.add_argument("--json", action="store_true")
+    hi.set_defaults(func=cmd_history)
 
     cm = sub.add_parser("code", help="run one small program that calls the read-only tools")
     cm.add_argument("program", nargs="?", default=None)

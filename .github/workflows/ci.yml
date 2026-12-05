@@ -344,6 +344,31 @@ jobs:
           print("code mode holds:", len(cases), "refusals, 1 success")
           PY
 
+      - name: Supply chain tools work and stay honest
+        run: |
+          set -e
+          D=$(mktemp -d); cd "$D"
+          git init -q . && git config user.email t@t && git config user.name t
+          python -c "open('a.py','w').write('k = \"AKIA' + 'IOSFODNN7EXAMPLE\"')"
+          git add -A && git commit -qm one
+          python -c "open('a.py','w').write('k = 1')"
+          git commit -qam two
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          python -m samhati history --json > h.json
+          python -c "
+          import json
+          hits = json.load(open('h.json'))
+          assert hits, 'a deleted secret was not found'
+          assert 'AKIA' not in json.dumps(hits), 'the secret was printed'
+          print('history found', len(hits), 'and printed no secret')"
+          printf 'requests==2.31.0\nflask\n' > requirements.txt
+          python -m samhati sbom --json | python -c "
+          import json, sys
+          bom = json.load(sys.stdin)
+          assert bom['bomFormat'] == 'CycloneDX'
+          assert any(c['purl'] == 'pkg:pypi/requests@2.31.0' for c in bom['components'])
+          print('sbom:', len(bom['components']), 'components')"
+
       - name: Catalogue is present
         run: |
           python -c "

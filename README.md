@@ -318,6 +318,44 @@ agent should ask before editing and almost none do.
 
 ---
 
+## Supply chain: what was committed, and what you ship
+
+Two questions the working tree cannot answer.
+
+```bash
+samhati history                    # secrets ever committed, not just present today
+samhati history --fail-on high     # exit 1 for a pre-commit gate
+samhati sbom                       # what the project is made of
+samhati sbom --json --out bom.json # CycloneDX 1.5
+```
+
+**`history`** walks `git log -p`. A key deleted in April is still in every clone and still
+valid until someone rotates it. The report says so:
+
+```
+20 secret(s) in history: secret-openai-key x13, secret-github-token x3, ...
+
+Deleting the file did not delete the secret: it is in every clone and every
+reflog. Rotate the credential first — that is the fix. Rewriting history is
+damage control and breaks every fork; do it only after rotating.
+```
+
+The same key across forty commits is **one finding**, and the secret is never printed —
+you get the commit, the file and a mask. Our own history returns 20 findings, all
+deliberate test fixtures; the tool cannot tell a fixture from a live key, which is exactly
+why it shows you the line.
+
+**`sbom`** reads `requirements.txt`, `pyproject.toml`, `package.json`, `Cargo.toml`,
+`go.mod`, `Gemfile`, `composer.json` and `pom.xml`. A range is reported as a range, an
+unpinned dependency as `unpinned`, and neither is guessed into a version.
+
+| Honest limits | |
+|---|---|
+| `history` | a credential with an unusual shape passes both the patterns and the entropy check |
+| `sbom` | manifests only — a lockfile pins more, a transitive dependency is not listed |
+
+---
+
 ## Code mode: one program instead of twenty round trips
 
 ```bash
@@ -800,6 +838,8 @@ samhati plugins            list · check · enable · disable · new
 samhati delegate "a" "b"   several tasks at once, each in its own worktree
 samhati lsp [FILE]         definitions, references, diagnostics from a language server
 samhati code 'PROGRAM'     one program calling the read-only tools, instead of N calls
+samhati history            secrets ever committed, not just present today
+samhati sbom [--json]      components from the dependency manifests
 samhati undo [n]           reverse the last n mutations
 samhati runs               summarise the evidence log
 ```
@@ -857,7 +897,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.4.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.5.0-py3-none-any.whl
 
 # or from source
 pip install --user .
