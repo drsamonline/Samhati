@@ -318,6 +318,31 @@ agent should ask before editing and almost none do.
 
 ---
 
+## A skill set you can reproduce
+
+A catalogue that syncs from a repository changes under you. A lock records the name and
+the digest of every installed skill, so "this run used these skills, at these bytes" is a
+claim you can check.
+
+```bash
+samhati skills lock      # write samhati-skills.lock.json
+samhati skills verify    # has the set drifted since?
+```
+
+```
+3 locked, 4 installed — the set has drifted:
+  added:   mine
+
+Re-lock with `samhati skills lock` if the change is intended.
+```
+
+`verify` exits 1 on drift, so it works as a pre-commit hook or a CI step. It reports
+**added**, **removed** and **changed** separately, because they mean different things: a
+new skill is a capability you did not have, a changed skill is instructions that now differ
+from the ones a run was tested against.
+
+---
+
 ## Live evals: what the model can do, under a cap
 
 The 8 evals above measure the **harness**. These measure the **model** — the same tasks,
@@ -900,6 +925,8 @@ samhati fleet              git state and estate registry
 samhati skills [show X]    list or print an installed skill
 samhati skills search Q    search all 1,610 catalogued skills
 samhati skills sync        clone the catalogue, make all of it loadable
+samhati skills lock        record every installed skill's digest
+samhati skills verify      has the set drifted since the lock?
 samhati risk "cmd"         classify before you run it
 samhati verify             run this project's tests
 samhati diagnose           run tests/lint/build, return structured errors not raw log
@@ -981,7 +1008,7 @@ it in the same file as the ones that passed.
 ./bin/samhati --help
 
 # or install the released wheel
-pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.7.0-py3-none-any.whl
+pip install --user https://github.com/drsamonline/Samhati/releases/latest/download/samhati-1.8.0-py3-none-any.whl
 
 # or from source
 pip install --user .

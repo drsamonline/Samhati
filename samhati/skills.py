@@ -64,10 +64,22 @@ class Skill:
         self.license = str(self.meta.get("license") or "")
         self.allowed_tools = self.meta.get("allowed-tools") or self.meta.get("allowed_tools") or []
         self.body = str(self.meta.get("__body__") or "")
+        self.version = str(self.meta.get("version") or "")
+
+    @property
+    def digest(self) -> str:
+        """A hash of the file as it is now. This is what a lock records."""
+        import hashlib
+        try:
+            data = self.path.read_bytes()
+        except OSError:
+            return ""
+        return hashlib.sha256(data).hexdigest()[:16]
 
     def as_dict(self) -> Dict[str, object]:
         return {"name": self.name, "description": self.description,
-                "path": str(self.path), "license": self.license}
+                "path": str(self.path), "license": self.license,
+                "version": self.version, "digest": self.digest}
 
 
 class SkillLibrary:
@@ -133,6 +145,63 @@ class SkillLibrary:
             return []
         return sorted(str(p.relative_to(skill.dir)) for p in skill.dir.rglob("*")
                       if p.is_file() and p.name != "SKILL.md")[:50]
+
+
+# ---------------------------------------------------------------------------
+# The lockfile: a set of skills you can reproduce.
+#
+# A catalogue that syncs from a repository changes under you. A lock records the name and
+# the digest of each installed skill, so "this run used these skills, at these bytes" is a
+# claim you can check rather than a hope.
+
+LOCK_NAME = "samhati-skills.lock.json"
+
+
+def lock(library: "SkillLibrary", path: Optional[Path] = None) -> Path:
+    path = Path(path or (Path.cwd() / LOCK_NAME))
+    payload = {
+        "version": 1,
+        "count": len(library.skills),
+        "skills": [{"name": s.name, "version": s.version, "digest": s.digest,
+                    "source": str(s.dir)} for s in sorted(
+                        library.skills.values(), key=lambda x: x.name)],
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def verify(library: "SkillLibrary", path: Optional[Path] = None) -> Dict[str, object]:
+    """What changed since the lock was written: added, removed, changed."""
+    path = Path(path or (Path.cwd() / LOCK_NAME))
+    try:
+        recorded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": "cannot read %s: %s" % (path, e)}
+    before = {s["name"]: s.get("digest", "") for s in recorded.get("skills", [])}
+    now = {name: skill.digest for name, skill in library.skills.items()}
+    added = sorted(set(now) - set(before))
+    removed = sorted(set(before) - set(now))
+    changed = sorted(n for n in set(now) & set(before) if now[n] != before[n])
+    return {"ok": not (added or removed or changed), "path": str(path),
+            "locked": len(before), "installed": len(now),
+            "added": added, "removed": removed, "changed": changed}
+
+
+def render_verify(result: Dict[str, object]) -> str:
+    if result.get("error"):
+        return "cannot verify: %s" % result["error"]
+    if result.get("ok"):
+        return ("%d skill(s) match the lock — the same bytes as when it was written"
+                % result["locked"])
+    rows = ["%d locked, %d installed — the set has drifted:"
+            % (result["locked"], result["installed"])]
+    for label, key in (("added", "added"), ("removed", "removed"), ("changed", "changed")):
+        items = result.get(key) or []
+        if items:
+            rows.append("  %-8s %s" % (label + ":", ", ".join(list(items)[:12])))
+    rows.append("")
+    rows.append("Re-lock with `samhati skills lock` if the change is intended.")
+    return "\n".join(rows)
 
 
 # ---------------------------------------------------------------------------

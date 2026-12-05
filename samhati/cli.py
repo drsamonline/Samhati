@@ -276,6 +276,14 @@ def cmd_fleet(args: argparse.Namespace) -> int:
 def cmd_skills(args: argparse.Namespace) -> int:
     cfg = config_mod.load()
     lib = skills_mod.SkillLibrary(skills_mod.SkillLibrary.default_dirs(cfg.get("skills_dirs")))
+    if args.action == "lock":
+        path = skills_mod.lock(lib)
+        print("%d skill(s) locked to %s" % (len(lib.skills), path))
+        return 0
+    if args.action == "verify":
+        result = skills_mod.verify(lib)
+        print(json.dumps(result, indent=2) if args.json else skills_mod.render_verify(result))
+        return 0 if result.get("ok") else 1
     if args.action == "search" and args.name:
         cat = skills_mod.Catalogue()
         hits = cat.search(args.name, k=12)
@@ -959,9 +967,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     k = sub.add_parser("skills", help="list, search, show or sync skills")
     k.add_argument("action", nargs="?", default="list",
-                   choices=["list", "show", "search", "sync"])
+                   choices=["list", "show", "search", "sync", "lock", "verify"])
     k.add_argument("name", nargs="?")
     k.add_argument("--source", default=None, help="path or URL for `skills sync`")
+    k.add_argument("--json", action="store_true", help="for `skills verify`")
     k.set_defaults(func=cmd_skills)
 
     u = sub.add_parser("undo", help="reverse the last n mutations")

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.8.0 — 2026-12-05
+
+A skill set you can reproduce.
+
+### Added
+
+- **`samhati skills lock`** — records the name, version and content digest of every
+  installed skill in `samhati-skills.lock.json`.
+- **`samhati skills verify`** — reports added, removed and changed skills separately, and
+  exits 1 on drift so it works as a hook or a CI step.
+- Skills now carry a `digest` and a `version` read from the frontmatter.
+
+### Why
+
+A catalogue that syncs from a repository changes under you. A lock turns "this run used
+these skills" from a hope into a claim you can check. Added, removed and changed mean
+different things and are reported apart: a new skill is a capability you did not have; a
+changed skill is instructions that differ from the ones a run was tested against.
+
 ## 1.7.0 — 2026-12-05
 
 Live evals: what the model can do, under a hard cost cap.
