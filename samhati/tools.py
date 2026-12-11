@@ -11,6 +11,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -286,6 +287,58 @@ def _repo_map(ctx: ToolContext, a: dict) -> str:
         return "ERROR: no index"
     text = ctx.index.outline(limit_files=int(a.get("limit") or 40))
     return text or "(no symbols found)"
+
+
+def _code_graph(ctx: ToolContext, a: dict) -> str:
+    """Ask an external code graph about this repository.
+
+    WHY THIS IS A TOOL AND NOT A BUILT-IN. Samhati's own `repo_map` is an outline:
+    symbols per file, cheap to build, no cross-references. A caller graph — who calls
+    this function, what breaks if I change it, what was decided about this file — needs
+    an index that survives edits, and that is a different program's job. Graphicle
+    (graphicle-ai/graphicle) builds one and answers over JSON.
+
+    THE RULE THIS TOOL KEEPS. It never pretends the graph exists. No binary means a
+    plain sentence saying so, and the caller falls back to `repo_map` and `grep`. A tool
+    that silently returns nothing is worse than a tool that is missing: the model reads
+    an empty result as "no callers" and edits the function anyway.
+
+    Tier is READ: the binary is asked questions, and the answers are printed. It is
+    never given a write path, so there is nothing here for the gate to escalate.
+    """
+    mode = (a.get("mode") or "context").lower()
+    query = (a.get("query") or "").strip()
+    if mode not in ("context", "ask", "graph", "status", "sync"):
+        return "ERROR: mode must be one of context, ask, graph, status, sync"
+    exe = shutil.which("graphicle")
+    if not exe:
+        return ("graphicle is not installed, so there is no code graph for this repo.\n"
+                "Install it (brew install graphicle-ai/tap/graphicle), run `graphicle setup`\n"
+                "once in this directory, then call this tool again.\n"
+                "Until then: repo_map gives the symbol outline, grep gives the call sites,\n"
+                "and neither of them knows what depends on what.")
+    cmd = [exe, mode]
+    if query and mode in ("ask", "graph", "context"):
+        cmd.append(query)
+    if mode != "sync":
+        cmd.append("--json")
+    timeout = min(int(a.get("timeout") or 60), 180)
+    try:
+        proc = subprocess.run(cmd, cwd=str(ctx.root), capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "ERROR: graphicle %s timed out after %ds" % (mode, timeout)
+    out = (proc.stdout or "").strip()
+    err = (proc.stderr or "").strip()
+    if proc.returncode != 0 and not out:
+        return "ERROR: graphicle %s exited %d\n%s" % (mode, proc.returncode, err[:2000])
+    if not out:
+        return ("(graphicle returned nothing — the index is probably empty for this folder.\n"
+                "Run mode=sync once, or check `graphicle doctor`. stderr: %s)" % (err[:500] or "none"))
+    if len(out) > MAX_OUTPUT:
+        out = out[:MAX_OUTPUT] + "\n[... truncated %d chars]" % (len(out) - MAX_OUTPUT)
+    ctx.session.event("code_graph", mode=mode, query=query[:120], code=proc.returncode)
+    return out
 
 
 def _list_skills(ctx: ToolContext, a: dict) -> str:
@@ -646,6 +699,12 @@ def default_tools(include_web: bool = True) -> List[Tool]:
              _obj({"query": S, "k": I}, ["query"]), READ, _search_code),
         Tool("repo_map", "Outline of symbols per file, to orient yourself cheaply.",
              _obj({"limit": I}), READ, _repo_map),
+        Tool("code_graph",
+             "Ask an external code graph who calls a function, what depends on a symbol, "
+             "or what was decided about a file. Read-only; says so plainly when the graph "
+             "is not installed instead of returning an empty result.",
+             _obj({"mode": {"type": "string", "enum": ["context", "ask", "graph", "status", "sync"]},
+                   "query": S, "timeout": I}), READ, _code_graph),
         Tool("list_skills", "List installed agent skills.",
              _obj({}), READ, _list_skills),
         Tool("search_skills", "Search the full skill catalogue (1,600+ skills) by intent. "

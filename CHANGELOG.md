@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Added — `code_graph`: callers, impact and prior decisions, from an external graph
+
+The repo map lists symbols per file. It has never answered "who calls this", because a
+caller graph needs an index that survives edits — a different program's job.
+
+`code_graph` asks [graphicle](https://github.com/graphicle-ai/graphicle) over its JSON CLI:
+`context` for what the graph knows about a file, `ask` for a grounded answer with citations
+to file and line, `graph` for the dependency view, `status` and `sync` for the index itself.
+
+Two decisions worth stating:
+
+- **Tier is `read`.** The binary is asked questions and its answers are printed. It is never
+  given a write path, so there is nothing for the gate to escalate.
+- **A missing binary is a sentence, not an empty result.** Without graphicle installed the
+  tool says so and names the fallbacks (`repo_map`, `grep`). An empty result would read to a
+  model as "no callers", and a model that believes a function has no callers will change its
+  signature anyway. Five tests cover that path, including the empty-stdout case.
+
 ## 1.19.0 — 2026-12-06
 
 Rules for the languages that had none.

@@ -172,7 +172,7 @@ Four tiers, and the model never decides which one it is in.
 
 | Tier | Examples | Default |
 |---|---|---|
-| `read` | read, list, glob, grep, search, repo map | allow |
+| `read` | read, list, glob, grep, search, repo map, code graph | allow |
 | `write` | write, edit, git add/commit | allow, snapshotted first |
 | `exec` | run a command, run tests, fetch a URL | ask |
 | `destructive` | delete, force-push, migrations | deny |
@@ -1178,7 +1178,7 @@ is the artifact, and it is the same one CI installs and runs on every push.
 python3 -m unittest discover -s tests
 ```
 
-433 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
+438 tests, no network, no key, no mocks of the filesystem — the risk classifier, the gates,
 the undo log, the loop, the MCP transport, the HTTP endpoint, the language registry, the
 diagnostic parsers, the security rules, the performance rules and the import graph are all
 exercised against real fixtures in six languages, a real ELF binary, synthetic PE and
@@ -1189,6 +1189,10 @@ Mach-O headers, and a local HTTP server.
 - The repo map and the import graph are regex-based, not tree-sitter, so dynamic imports
   and `sys.path` tricks are invisible to them. `samhati lsp` is the answer when you need
   the compiler's opinion instead.
+- The repo map has no cross-references: it lists symbols, not callers. `code_graph` asks
+  an external graph (graphicle) for callers, impact and prior decisions when it is
+  installed — and says "not installed" when it is not, rather than returning an empty
+  result a model would read as "no callers".
 - The fidelity score is not a screenshot diff. It compares text, palette, type and
   structure; it does not render.
 - Reverse engineering stops at identification. No unpacking, no decryption, no protection
