@@ -1,0 +1,7 @@
+{
+  "_what": "This repository's own statement about its web surfaces, read by forge's tools/page-guard.py.",
+  "site": false,
+  "why": "A command-line agent: it ships bin/samhati and samhati/*.py and runs in a terminal. There is no .html and no page build in the tree, so the README is the documentation and Pages is not a surface here.",
+  "declared": "2026-12-15",
+  "by": "forge cycle (page-guard declared-no-site rule)"
+}
