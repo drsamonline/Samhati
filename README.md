@@ -1206,6 +1206,15 @@ Mach-O headers, and a local HTTP server.
   cannot stream yields one complete answer rather than fake deltas.
 - The classifier is heuristic. It raises recall at the cost of false positives, on purpose.
 
+## Tests
+
+The suite, in one number:
+
+```
+python3 -m pytest tests -q
+457 passed
+```
+
 ## Licence
 
 **PolyForm Noncommercial 1.0.0.** Free to use, change and share for any noncommercial
