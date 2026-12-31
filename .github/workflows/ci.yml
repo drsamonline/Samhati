@@ -82,6 +82,12 @@ jobs:
       - name: No required third-party imports
         run: python scripts/stdlib_only.py
 
+      - name: The Python 3.9 stdlib fallback covers every import
+        # `sys.stdlib_module_names` is 3.10+, so on the newer jobs the fallback list is
+        # never read — a module missing from it only surfaced on the 3.9 job (dataclasses,
+        # 2026-12-31). This runs the same scan against that list on every interpreter.
+        run: python scripts/stdlib_only.py --selftest
+
       - name: The same checks a release runs
         run: bash scripts/checks.sh
 
