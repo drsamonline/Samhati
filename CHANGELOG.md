@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed — the stdlib-only gate's Python 3.9 fallback list was missing `dataclasses`
+
+`scripts/stdlib_only.py` reads `sys.stdlib_module_names` when the interpreter has it (3.10+)
+and falls back to a hand-kept list on 3.9, the only job that ever reads that list. `dataclasses`
+— standard library since 3.7, imported at `samhati/approval.py:40` — was not in it, so the 3.9
+job failed with `required third-party imports found: 1` on the commit that added the import (run 52948268542,
+2026-12-31; the other seven jobs were green).
+
+`dataclasses` is added, and `--selftest` now runs the same scan against the fallback list on
+every interpreter, so a module missing from it is caught on 3.12 instead of on the 3.9 job. CI
+runs `--selftest` in the same step group. Mutation: removing `dataclasses` again turns
+`--selftest` red and names `samhati/approval.py:40`.
+
 ### Added — `code_graph`: callers, impact and prior decisions, from an external graph
 
 The repo map lists symbols per file. It has never answered "who calls this", because a

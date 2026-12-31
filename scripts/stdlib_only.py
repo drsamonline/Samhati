@@ -6,6 +6,7 @@ that is the idiom for "use this if it is there". Anything else must be standard 
 because "zero dependencies" is a claim the README makes and CI has to hold it to.
 
     python3 scripts/stdlib_only.py            # exit 1 and name the offenders
+    python3 scripts/stdlib_only.py --selftest # the 3.9 fallback list covers every import
 """
 import ast
 import pathlib
@@ -15,9 +16,14 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "samhati"
 
 STDLIB = set(getattr(sys, "stdlib_module_names", ()))
-if not STDLIB:                                   # Python 3.9 has no stdlib_module_names
-    STDLIB = set("""abc argparse ast asyncio base64 bisect builtins bz2 calendar cmath cmd
-    codecs collections concurrent configparser contextlib copy csv ctypes datetime decimal
+#: The standard library as Python 3.9 has it, for the interpreter that has no
+#: `sys.stdlib_module_names` (3.10+ only). CI runs this script on 3.9 through 3.13, so the
+#: list is only exercised on the oldest job — which is how `dataclasses` was missing from
+#: it and turned the 3.9 job red on 2026-12-31 (`samhati/approval.py:40: dataclasses`).
+#: `--selftest` scans the package against THIS list on every interpreter, so the gap is
+#: caught on 3.12 the moment it appears.
+FALLBACK_39 = set("""abc argparse ast asyncio base64 bisect builtins bz2 calendar cmath cmd
+    codecs collections concurrent configparser contextlib copy csv ctypes dataclasses datetime decimal
     difflib dis email enum errno fnmatch fractions functools gc getpass glob gzip hashlib
     heapq hmac html http imaplib importlib inspect io ipaddress itertools json keyword linecache
     locale logging lzma mailbox math mimetypes mmap multiprocessing netrc numbers operator os
@@ -27,6 +33,9 @@ if not STDLIB:                                   # Python 3.9 has no stdlib_modu
     threading time timeit token tokenize traceback tracemalloc types typing unicodedata
     unittest urllib uuid venv warnings wave weakref webbrowser xml zipfile zlib
     __future__ _thread""".split())
+
+if not STDLIB:                                   # Python 3.9 has no stdlib_module_names
+    STDLIB = set(FALLBACK_39)
 
 ALLOWED = STDLIB | {"samhati", "__future__"}
 
@@ -77,7 +86,33 @@ def offenders(path: pathlib.Path) -> list:
     return bad
 
 
+def selftest() -> int:
+    """Scan the package against the Python 3.9 fallback list, on whatever interpreter runs.
+
+    On 3.10+ the real `sys.stdlib_module_names` is used and the fallback never runs, so a
+    module missing from it stays invisible until the 3.9 job fails. This runs the same
+    `offenders()` with the fallback as the whole stdlib and names what it lacks.
+    """
+    global ALLOWED
+    saved = ALLOWED
+    ALLOWED = set(FALLBACK_39) | {"samhati", "__future__"}
+    try:
+        problems = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            problems.extend(offenders(path))
+    finally:
+        ALLOWED = saved
+    if problems:
+        print("the Python 3.9 fallback stdlib list is missing:")
+        print("\n".join(problems))
+        return 1
+    print("python 3.9 fallback stdlib list covers every import in the package")
+    return 0
+
+
 def main() -> int:
+    if "--selftest" in sys.argv[1:]:
+        return selftest()
     problems = []
     for path in sorted(PACKAGE.rglob("*.py")):
         problems.extend(offenders(path))
