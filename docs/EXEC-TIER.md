@@ -142,6 +142,12 @@ Three questions, in the order they block:
 2. **mxc for Windows (P2-10), or a Job object + AppContainer written here?** mxc is
    maintained by Microsoft and is the only option that covers model-authored code on
    Windows. *Recommendation: evaluate mxc against §5 before writing a jail by hand.*
+   **Evaluated 2026-12-31 — see `docs/MXC-EVALUATION.md`.** It answers four of the nine
+   probes by its documentation, answers P4 the wrong way (its Windows Sandbox backend
+   accepts no network allow-list), and leaves P5, P6 and P8 to a run on a Windows machine.
+   The Windows Sandbox backend is experimental and its maintainers have postponed it.
+   **Answer: AppContainer + Job object stays first; mxc is the candidate for a second
+   look, with those three probes named as the test it has to pass.**
 3. **Does `exec` refuse to run when the backend is `"none"`?** *Recommendation: no by
    default — that would break every existing user — but `--require-sandbox` must exist,
    and CI should use it.*
